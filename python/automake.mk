@@ -62,7 +62,8 @@ ovs_pytests = \
 	python/ovs/tests/test_kv.py \
 	python/ovs/tests/test_list.py \
 	python/ovs/tests/test_odp.py \
-	python/ovs/tests/test_ofp.py
+	python/ovs/tests/test_ofp.py \
+	python/ovs/tests/test_poller.py
 
 ovs_flowviz = \
 	python/ovs/flowviz/__init__.py \

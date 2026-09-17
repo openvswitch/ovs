@@ -150,10 +150,38 @@ class _SelectSelect(object):
             return list(events_dict.items())
 
 
+class _PollPoll(object):
+    """ select.poll wrapper that accumulates the events registered for a
+    fd instead of replacing them.
+    """
+    def __init__(self):
+        self._poll = select.poll()
+        self.events = {}
+
+    def register(self, fd, events):
+        if not isinstance(fd, int):
+            fd = fd.fileno()
+
+        events |= self.events.get(fd, 0)
+        self.events[fd] = events
+        self._poll.register(fd, events)
+
+    def poll(self, timeout):
+        # select.poll raises OverflowError for a timeout above INT_MAX.
+        return self._poll.poll(min(timeout, 0x7fffffff))
+
+
 SelectPoll = _SelectSelect
-# If eventlet/gevent isn't used, we can use select.poll by replacing
-# _SelectPoll with select.poll class
-# _SelectPoll = select.poll
+
+
+def _get_poll():
+    # select(2) can't handle fds above FD_SETSIZE, so use poll(2) unless
+    # select.select is replaced by eventlet/gevent (see above).
+    if _using_eventlet_green_select() or (
+            gevent_monkey and
+            gevent_monkey.is_object_patched('select', 'select')):
+        return _SelectSelect()
+    return _PollPoll()
 
 
 class Poller(object):
@@ -263,7 +291,7 @@ class Poller(object):
                     vlog.dbg("%s on fd %d" % (s, fd))
 
     def __reset(self):
-        self.poll = SelectPoll()
+        self.poll = _get_poll()
         self.timeout = -1
 
 
