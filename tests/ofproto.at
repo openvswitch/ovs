@@ -5121,6 +5121,75 @@ OVS_APP_EXIT_AND_WAIT([ovs-ofctl])
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([ofproto - OpenFlow14 flow monitor request with unknown monitor])
+AT_KEYWORDS([monitor])
+dnl A request with an unknown monitor fails with an error that carries
+dnl the whole request, and none of its monitors are kept.
+OVS_VSWITCHD_START
+
+AT_CHECK([ovs-ofctl -O OpenFlow14 monitor br0 --detach --no-chdir --pidfile])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/set-output-file monitor.log])
+AT_CAPTURE_FILE([monitor.log])
+
+dnl Flow monitor requests: OpenFlow header, multipart header, then entries
+dnl with monitor id, out_port, out_group, flags, table id, command (0 add,
+dnl 1 modify, 2 delete) and an empty match.
+# Add monitor 3, delete it, then delete the unknown monitor 4.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/send \
+            "0512 0058 00000004 0010 0000 00000000 \
+             00000003 ffffffff ffffffff 000f ff 00 0001000400000000 \
+             00000003 ffffffff ffffffff 0000 ff 02 0001000400000000 \
+             00000004 ffffffff ffffffff 0000 ff 02 0001000400000000"], [0], [sent
+])
+# Add monitors 5 and 6, delete 5, then delete the unknown monitor 7.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/send \
+            "0512 0070 00000005 0010 0000 00000000 \
+             00000005 ffffffff ffffffff 000f ff 00 0001000400000000 \
+             00000006 ffffffff ffffffff 000f ff 00 0001000400000000 \
+             00000005 ffffffff ffffffff 0000 ff 02 0001000400000000 \
+             00000007 ffffffff ffffffff 0000 ff 02 0001000400000000"], [0], [sent
+])
+# Monitor 6 was removed with the failed request.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/send \
+            "0512 0028 00000006 0010 0000 00000000 \
+             00000006 ffffffff ffffffff 0000 ff 02 0001000400000000"], [0], [sent
+])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/barrier])
+
+dnl Each error carries the whole request.
+AT_CHECK([strip_xids < monitor.log], [0], [dnl
+send: OFPST_FLOW_MONITOR request (OF1.4):
+ id=3 flags=initial,add,delete,modify
+ id=3 command=delete
+ id=4 command=delete
+OFPT_ERROR (OF1.4): OFPMOFC_UNKNOWN_MONITOR
+OFPST_FLOW_MONITOR request (OF1.4):
+ id=3 flags=initial,add,delete,modify
+ id=3 command=delete
+ id=4 command=delete
+send: OFPST_FLOW_MONITOR request (OF1.4):
+ id=5 flags=initial,add,delete,modify
+ id=6 flags=initial,add,delete,modify
+ id=5 command=delete
+ id=7 command=delete
+OFPT_ERROR (OF1.4): OFPMOFC_UNKNOWN_MONITOR
+OFPST_FLOW_MONITOR request (OF1.4):
+ id=5 flags=initial,add,delete,modify
+ id=6 flags=initial,add,delete,modify
+ id=5 command=delete
+ id=7 command=delete
+send: OFPST_FLOW_MONITOR request (OF1.4):
+ id=6 command=delete
+OFPT_ERROR (OF1.4): OFPMOFC_UNKNOWN_MONITOR
+OFPST_FLOW_MONITOR request (OF1.4):
+ id=6 command=delete
+OFPT_BARRIER_REPLY (OF1.4):
+])
+
+OVS_APP_EXIT_AND_WAIT([ovs-ofctl])
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([ofproto - event filtering (OpenFlow 1.3)])
 AT_KEYWORDS([monitor])
 OVS_VSWITCHD_START
