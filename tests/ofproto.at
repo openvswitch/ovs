@@ -5068,6 +5068,59 @@ OVS_APP_EXIT_AND_WAIT([ovs-ofctl])
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([ofproto - OpenFlow14 flow monitor modify and delete in one request])
+AT_KEYWORDS([monitor])
+dnl A monitor added in a request can be modified or deleted later in the
+dnl same request.
+OVS_VSWITCHD_START
+
+AT_CHECK([ovs-ofctl -O OpenFlow14 monitor br0 --detach --no-chdir --pidfile])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/set-output-file monitor.log])
+AT_CAPTURE_FILE([monitor.log])
+
+dnl Flow monitor requests: OpenFlow header, multipart header, then entries
+dnl with monitor id, out_port, out_group, flags, table id, command (0 add,
+dnl 1 modify, 2 delete) and an empty match.
+# Add monitor 1 and modify it in the same request.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/send \
+            "0512 0040 00000002 0010 0000 00000000 \
+             00000001 ffffffff ffffffff 000f ff 00 0001000400000000 \
+             00000001 ffffffff ffffffff 0003 ff 01 0001000400000000"], [0], [sent
+])
+# Add monitor 2 and delete it in the same request.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/send \
+            "0512 0040 00000003 0010 0000 00000000 \
+             00000002 ffffffff ffffffff 000f ff 00 0001000400000000 \
+             00000002 ffffffff ffffffff 0000 ff 02 0001000400000000"], [0], [sent
+])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/barrier])
+
+AT_CHECK([strip_xids < monitor.log], [0], [dnl
+send: OFPST_FLOW_MONITOR request (OF1.4):
+ id=1 flags=initial,add,delete,modify
+ id=1 flags=initial,add
+OFPST_FLOW_MONITOR reply (OF1.4):
+send: OFPST_FLOW_MONITOR request (OF1.4):
+ id=2 flags=initial,add,delete,modify
+ id=2 command=delete
+OFPST_FLOW_MONITOR reply (OF1.4):
+OFPT_BARRIER_REPLY (OF1.4):
+])
+
+# Monitor 1 reports additions.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/set-output-file monitor.log])
+AT_CHECK([ovs-ofctl add-flow br0 udp,actions=normal])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/barrier])
+AT_CHECK([strip_xids < monitor.log], [0], [dnl
+OFPST_FLOW_MONITOR reply (OF1.4):
+ event=ADDED table=0 cookie=0 udp
+OFPT_BARRIER_REPLY (OF1.4):
+])
+
+OVS_APP_EXIT_AND_WAIT([ovs-ofctl])
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([ofproto - event filtering (OpenFlow 1.3)])
 AT_KEYWORDS([monitor])
 OVS_VSWITCHD_START
