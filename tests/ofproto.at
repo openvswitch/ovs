@@ -5023,6 +5023,51 @@ OVS_APP_EXIT_AND_WAIT([ovs-ofctl])
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([ofproto - OpenFlow14 flow monitor delete])
+AT_KEYWORDS([monitor])
+dnl A monitor added in one request can be deleted in another.
+OVS_VSWITCHD_START
+
+AT_CHECK([ovs-ofctl -O OpenFlow14 monitor br0 --detach --no-chdir --pidfile])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/set-output-file monitor.log])
+AT_CAPTURE_FILE([monitor.log])
+
+dnl Flow monitor requests: OpenFlow header, multipart header, then entries
+dnl with monitor id, out_port, out_group, flags, table id, command (0 add,
+dnl 1 modify, 2 delete) and an empty match.
+# Add monitor 5, then delete it in a second request.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/send \
+            "0512 0028 00000002 0010 0000 00000000 \
+             00000005 ffffffff ffffffff 000f ff 00 0001000400000000"], [0], [sent
+])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/send \
+            "0512 0028 00000003 0010 0000 00000000 \
+             00000005 ffffffff ffffffff 0000 ff 02 0001000400000000"], [0], [sent
+])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/barrier])
+
+AT_CHECK([strip_xids < monitor.log], [0], [dnl
+send: OFPST_FLOW_MONITOR request (OF1.4):
+ id=5 flags=initial,add,delete,modify
+OFPST_FLOW_MONITOR reply (OF1.4):
+send: OFPST_FLOW_MONITOR request (OF1.4):
+ id=5 command=delete
+OFPST_FLOW_MONITOR reply (OF1.4):
+OFPT_BARRIER_REPLY (OF1.4):
+])
+
+# No monitor is left to report additions.
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/set-output-file monitor.log])
+AT_CHECK([ovs-ofctl add-flow br0 udp,actions=normal])
+AT_CHECK([ovs-appctl -t ovs-ofctl ofctl/barrier])
+AT_CHECK([strip_xids < monitor.log], [0], [dnl
+OFPT_BARRIER_REPLY (OF1.4):
+])
+
+OVS_APP_EXIT_AND_WAIT([ovs-ofctl])
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([ofproto - event filtering (OpenFlow 1.3)])
 AT_KEYWORDS([monitor])
 OVS_VSWITCHD_START
