@@ -10,6 +10,10 @@ Post-v4.0.0
        same way for simplicity.
      * Symmetric L4 datapath hashing now includes UDP source and destination
        ports.  This can change select-group bucket selection for UDP traffic.
+     * Added 'conntrack_conn_created'/'conntrack_conn_destroyed' coverage
+       counters, visible via 'ovs-appctl coverage/show', giving the rate of
+       new/expired connections per second for the userspace connection
+       tracker.
    - ovs-vswitchd:
      * Mirror filters now accept masked fields, e.g. "ip,nw_src=10.0.0.0/24"
        in the "filter" column of the Mirror table.
