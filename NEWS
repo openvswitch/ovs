@@ -1,5 +1,10 @@
 v3.3.10 - xx xxx xxxx
 ---------------------
+   - Userspace datapath:
+     * IP fragments rejected during reassembly are now dropped instead of
+       being sent to the flow pipeline with ct_state=invalid.  RFC 791
+       allows IPv4 overlap reassembly.  IPv4 and IPv6 are handled the
+       same way for simplicity.
    - DPDK:
      * OVS validated with DPDK 23.11.7.
 
