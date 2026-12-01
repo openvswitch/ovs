@@ -526,7 +526,7 @@ jobs:
       OPTS:  --disable-ssl
 
     name:    osx clang --disable-ssl
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 30
 
     strategy:
