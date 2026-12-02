@@ -115,6 +115,7 @@ Christopher Aubut                  christopher@aubut.me
 Chuck Short                        zulcss@ubuntu.com
 Cian Ferriter                      cian.ferriter@intel.com
 Ciara Loftus                       ciara.loftus@intel.com
+Clemens Famulla-Conrad             cfamullaconrad@suse.com
 Clint Byrum                        clint@fewbar.com
 Colin Watson                       cjwatson@ubuntu.com
 Cong Wang                          amwang@redhat.com
