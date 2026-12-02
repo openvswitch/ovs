@@ -330,7 +330,7 @@ ct_dpif_flush_tuple(struct dpif *dpif, const uint16_t *zone,
         if (ct_dpif_entry_cmp(&cte, match)) {
             error = dpif->dpif_class->ct_flush(dpif, &cte.zone,
                                                &cte.tuple_orig);
-            if (error) {
+            if (error && error != ENOENT) {
                 break;
             }
         }
