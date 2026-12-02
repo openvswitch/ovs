@@ -8,6 +8,8 @@ Post-v4.0.0
        being sent to the flow pipeline with ct_state=invalid.  RFC 791
        allows IPv4 overlap reassembly.  IPv4 and IPv6 are handled the
        same way for simplicity.
+     * Symmetric L4 datapath hashing now includes UDP source and destination
+       ports.  This can change select-group bucket selection for UDP traffic.
    - ovs-vswitchd:
      * Mirror filters now accept masked fields, e.g. "ip,nw_src=10.0.0.0/24"
        in the "filter" column of the Mirror table.

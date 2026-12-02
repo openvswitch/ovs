@@ -1247,6 +1247,47 @@ n_flows=ok n_buckets=ok
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([ofproto-dpif - symmetric dp_hash includes UDP ports])
+
+OVS_VSWITCHD_START
+add_of_ports br0 1 10 11
+
+AT_CHECK([ovs-ofctl -O OpenFlow12 add-group br0 \
+    'group_id=1234,type=select,bucket=output:10,bucket=output:11'])
+AT_CHECK([ovs-ofctl -O OpenFlow12 add-flow br0 'udp actions=group:1234'])
+
+m4_define([UDP_SYM_FWD], [m4_join([,], [in_port(1)],
+  [eth(src=50:54:00:00:00:01,dst=50:54:00:00:00:02),eth_type(0x0800)],
+  [ipv4(src=192.0.2.1,dst=198.51.100.1,proto=17,tos=0,ttl=64,frag=no)])])
+m4_define([UDP_SYM_REV], [m4_join([,], [in_port(1)],
+  [eth(src=50:54:00:00:00:02,dst=50:54:00:00:00:01),eth_type(0x0800)],
+  [ipv4(src=198.51.100.1,dst=192.0.2.1,proto=17,tos=0,ttl=64,frag=no)])])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 \
+    'UDP_SYM_FWD,udp(src=10000,dst=4789)'])
+AT_CHECK([ovs-appctl dpctl/dump-flows | grep -c 'dp_hash'], [0], [1
+])
+
+dnl The reversed tuple must reuse the same recirculated flow.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 \
+    'UDP_SYM_REV,udp(src=4789,dst=10000)'])
+AT_CHECK([ovs-appctl dpctl/dump-flows | grep -c 'dp_hash'], [0], [1
+])
+
+dnl Varying just the UDP source port should use both select-group buckets.
+for port in $(seq 10001 10016); do
+    AT_CHECK([ovs-appctl netdev-dummy/receive p1 \
+        "UDP_SYM_FWD,udp(src=$port,dst=4789)"])
+done
+AT_CHECK([ovs-appctl dpctl/dump-flows | strip_ufid | strip_used], [0], [stdout])
+AT_CHECK([cat stdout | check_dpflow_stats 2 2 dp_hash], [0], [dnl
+recirc_id(0),in_port(1),packet_type(ns=0,id=0),eth_type(0x0800),ipv4(proto=17,frag=no), packets:17, bytes:1802, used:0.0s, actions:hash(sym_l4(0)),recirc(0x1)
+n_flows=ok n_buckets=ok
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([ofproto-dpif - select group with watch port])
 
 OVS_VSWITCHD_START
