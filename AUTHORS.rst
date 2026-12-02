@@ -289,6 +289,7 @@ Krishna Kondaka                    kkondaka@vmware.com
 Kyle Mestery                       mestery@mestery.com
 Kyle Simpson                       kyleandrew.simpson@gmail.com
 Kyle Upton                         kupton@baymicrosystems.com
+Kyuyeong Lee                       kyu0.lee@samsung.com
 Lance Yang                         lance.yang@arm.com
 Lance Richardson                   lance.richardson@broadcom.com
 Lars Kellogg-Stedman               lars@redhat.com
