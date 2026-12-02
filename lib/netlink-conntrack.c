@@ -649,7 +649,7 @@ nl_ct_put_tuple_ip(struct ofpbuf *buf, const struct ct_dpif_tuple *tuple)
     return true;
 }
 
-static bool
+static void
 nl_ct_put_tuple_proto(struct ofpbuf *buf, const struct ct_dpif_tuple *tuple)
 {
     size_t offset = nl_msg_start_nested(buf, CTA_TUPLE_PROTO);
@@ -665,19 +665,14 @@ nl_ct_put_tuple_proto(struct ofpbuf *buf, const struct ct_dpif_tuple *tuple)
         nl_msg_put_be16(buf, CTA_PROTO_ICMPV6_ID, tuple->icmp_id);
         nl_msg_put_u8(buf, CTA_PROTO_ICMPV6_TYPE, tuple->icmp_type);
         nl_msg_put_u8(buf, CTA_PROTO_ICMPV6_CODE, tuple->icmp_code);
-    } else if (tuple->ip_proto == IPPROTO_TCP ||
-               tuple->ip_proto == IPPROTO_UDP ||
-               tuple->ip_proto == IPPROTO_SCTP) {
+    } else {
+        /* TCP, UDP, SCTP and GRE have ports.  The kernel ignores the ports
+         * of a protocol that it tracks by addresses only. */
         nl_msg_put_be16(buf, CTA_PROTO_SRC_PORT, tuple->src_port);
         nl_msg_put_be16(buf, CTA_PROTO_DST_PORT, tuple->dst_port);
-    } else {
-        VLOG_WARN_RL(&rl, "Unsupported L4 protocol: %"PRIu8".",
-                     tuple->ip_proto);
-        return false;
     }
 
     nl_msg_end_nested(buf, offset);
-    return true;
 }
 
 static bool
@@ -694,9 +689,7 @@ nl_ct_put_ct_tuple(struct ofpbuf *buf, const struct ct_dpif_tuple *tuple,
     if (!nl_ct_put_tuple_ip(buf, tuple)) {
         return false;
     }
-    if (!nl_ct_put_tuple_proto(buf, tuple)) {
-        return false;
-    }
+    nl_ct_put_tuple_proto(buf, tuple);
 
     nl_msg_end_nested(buf, offset);
     return true;
