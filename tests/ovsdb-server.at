@@ -996,6 +996,138 @@ OVSDB_SERVER_SHUTDOWN(["
   /Protocol error/d
 "])
 AT_CLEANUP
+
+AT_SETUP([ssl certificate update])
+AT_KEYWORDS([ovsdb server ssl])
+AT_SKIP_IF([test "$HAVE_OPENSSL" = no])
+PKIDIR=$abs_top_builddir/tests
+AT_CHECK([ovsdb-tool create db $abs_top_srcdir/vswitchd/vswitch.ovsschema],
+         [0], [stdout], [ignore])
+on_exit 'kill `cat *.pid`'
+
+# ssl certificate update with empty private_key.
+AT_CHECK([ovsdb-server --log-file --detach --no-chdir --pidfile \
+               --private-key=db:Open_vSwitch,SSL,private_key \
+               --certificate=db:Open_vSwitch,SSL,certificate \
+               --bootstrap-ca-cert=db:Open_vSwitch,SSL,ca_cert \
+               --remote=punix:./db.sock \
+               --remote=db:Open_vSwitch,Open_vSwitch,manager_options db],
+         [0], [ignore], [ignore])
+AT_CHECK([ovs-vsctl --no-wait init])
+AT_CHECK([ovs-vsctl --no-wait set-ssl pkey.key cert.cert ca.cert])
+AT_CHECK([ovs-vsctl --no-wait set SSL . private_key='""'])
+AT_CHECK([ovs-vsctl --no-wait set SSL . certificate='cert.new'])
+AT_CHECK([ovs-vsctl --timeout=5 list SSL], [0], [ignore], [ignore])
+OVS_APP_EXIT_AND_WAIT([ovsdb-server])
+
+# ssl private_key update with empty certificate.
+AT_CHECK([ovsdb-server --log-file --detach --no-chdir --pidfile \
+               --private-key=db:Open_vSwitch,SSL,private_key \
+               --certificate=db:Open_vSwitch,SSL,certificate \
+               --bootstrap-ca-cert=db:Open_vSwitch,SSL,ca_cert \
+               --remote=punix:./db.sock db],
+         [0], [ignore], [ignore])
+AT_CHECK([ovs-vsctl --no-wait init])
+AT_CHECK([ovs-vsctl --no-wait set SSL . certificate='""' \
+               private_key=$PKIDIR/testpki-privkey.pem])
+AT_CHECK([ovs-vsctl --timeout=5 list SSL], [0], [ignore], [ignore])
+OVS_APP_EXIT_AND_WAIT([ovsdb-server])
+
+# From a valid private_key & cert: update cert, null it, update the key,
+# then restore the cert.  The old pair must keep being used until a
+# consistent new pair is available, at which point the new pair is applied.
+AT_CHECK([cp $PKIDIR/testpki-privkey.pem key.pem])
+AT_CHECK([cp $PKIDIR/testpki-cert.pem cert.pem])
+# Use a separate log file: a second pssl listener in ovsdb-server.log would
+# confuse the PARSE_LISTENING_PORT further down.
+AT_CHECK([ovsdb-server --log-file=ssl-cert-update.log \
+               --detach --no-chdir --pidfile \
+               --private-key=db:Open_vSwitch,SSL,private_key \
+               --certificate=db:Open_vSwitch,SSL,certificate \
+               --ca-cert=$PKIDIR/testpki-cacert.pem \
+               --remote=pssl:0:127.0.0.1 \
+               --remote=punix:./db.sock db],
+         [0], [ignore], [ignore])
+AT_CHECK([ovs-vsctl --no-wait set-ssl key.pem cert.pem \
+                                      $PKIDIR/testpki-cacert.pem])
+PARSE_LISTENING_PORT([ssl-cert-update.log], [SSL_PORT])
+
+m4_define([CHECK_CONNECT_CERT], [dnl
+    AT_CHECK([ovsdb-client --timeout=10 \
+        --private-key=$PKIDIR/testpki-privkey.pem \
+        --certificate=$PKIDIR/testpki-cert.pem \
+        --ca-cert=$PKIDIR/testpki-cacert.pem \
+        wait ssl:127.0.0.1:$SSL_PORT _Server connected \
+        > ovsdb-client.stdout 2> ovsdb-client.stderr])
+    AT_CHECK([echo | openssl s_client -connect 127.0.0.1:$SSL_PORT \
+                                      -cert   $PKIDIR/testpki-cert.pem \
+                                      -key    $PKIDIR/testpki-privkey.pem \
+                                      -CAfile $PKIDIR/testpki-cacert.pem \
+                                      -showcerts 2>/dev/null | \
+              openssl x509 -noout -subject], [0], [stdout])
+    AT_CHECK([grep "$1" stdout], [0], [ignore], [ignore])
+])
+
+# Check that we can connect.
+CHECK_CONNECT_CERT([tests/pki/test id])
+
+# Update cert: key.pem and cert.pem no longer match; check we connect using
+# the old pair.
+AT_CHECK([cp $PKIDIR/testpki-cert2.pem cert.pem])
+CHECK_CONNECT_CERT([tests/pki/test id])
+
+# Update cert to null; check we connect using the old pair.
+AT_CHECK([ovs-vsctl --no-wait set SSL . certificate='""'])
+CHECK_CONNECT_CERT([tests/pki/test id])
+
+# Update key while the certificate is null; check we connect using the old
+# pair.
+AT_CHECK([cp $PKIDIR/testpki-privkey2.pem key.pem])
+CHECK_CONNECT_CERT([tests/pki/test id])
+
+# Restore the certificate; the new key.pem+cert.pem pair must be applied.
+AT_CHECK([ovs-vsctl --no-wait set SSL . certificate=cert.pem])
+CHECK_CONNECT_CERT([tests/pki/test2 id])
+
+AT_CHECK([ovs-vsctl --timeout=5 list SSL], [0], [ignore], [ignore])
+OVS_APP_EXIT_AND_WAIT([ovsdb-server])
+
+# Use wrong key/cert combination.
+AT_CHECK([cp $PKIDIR/testpki-privkey2.pem key.pem])
+AT_CHECK([cp $PKIDIR/testpki-cert.pem cert.pem])
+AT_CHECK([ovsdb-server --log-file --detach --no-chdir --pidfile \
+               --private-key=key.pem \
+               --certificate=cert.pem \
+               --ca-cert=$PKIDIR/testpki-cacert.pem \
+               --remote=pssl:0:127.0.0.1 db],
+         [0], [ignore], [ignore])
+PARSE_LISTENING_PORT([ovsdb-server.log], [SSL_PORT])
+OVS_WAIT_UNTIL([grep "ERR|SSL_CTX_use_PrivateKey_file" ovsdb-server.log \
+                    | grep mismatch])
+
+# Use good combination and try to connect.
+AT_CHECK([cp $PKIDIR/testpki-cert2.pem cert.pem])
+AT_CHECK([ovsdb-client --timeout=10 \
+               --private-key=$PKIDIR/testpki-privkey.pem \
+               --certificate=$PKIDIR/testpki-cert.pem \
+               --ca-cert=$PKIDIR/testpki-cacert.pem \
+               wait ssl:127.0.0.1:$SSL_PORT _Server connected \
+               > ovsdb-client.stdout 2> ovsdb-client.stderr])
+
+# Set wrong key/cert combination.
+AT_CHECK([cp $PKIDIR/testpki-privkey.pem key.pem])
+# Check that we can still connect
+AT_CHECK([ovsdb-client --timeout=10 \
+               --private-key=$PKIDIR/testpki-privkey.pem \
+               --certificate=$PKIDIR/testpki-cert.pem \
+               --ca-cert=$PKIDIR/testpki-cacert.pem \
+               wait ssl:127.0.0.1:$SSL_PORT _Server connected \
+               > ovsdb-client.stdout 2> ovsdb-client.stderr])
+
+OVSDB_SERVER_SHUTDOWN(["/SSL_CTX_use_certificate_file:.*/d
+/SSL_CTX_use_PrivateKey_file:.*/d"])
+AT_CLEANUP
+
 
 OVS_START_SHELL_HELPERS
 # ovsdb_check_online_compaction MODEL
