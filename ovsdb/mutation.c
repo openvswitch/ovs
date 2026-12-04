@@ -442,7 +442,7 @@ mul_int(int64_t *x, int64_t y)
            : y  < INT64_MIN / *x)
         : (y > 0
            ? *x < INT64_MIN / y
-           : *x != 0 && y < INT64_MAX / y)) {
+           : *x != 0 && y < INT64_MAX / *x)) {
         return ME_RANGE;
     } else {
         *x *= y;
