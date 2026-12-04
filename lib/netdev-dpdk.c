@@ -457,7 +457,6 @@ struct netdev_dpdk {
         /* 2 pad bytes here. */
         int mtu;
         int socket_id;
-        int buf_size;
         int max_packet_len;
         enum dpdk_dev_type type;
         enum netdev_flags flags;
@@ -1286,7 +1285,6 @@ static int
 dpdk_eth_dev_init(struct netdev_dpdk *dev)
     OVS_REQUIRES(dev->mutex)
 {
-    struct rte_pktmbuf_pool_private *mbp_priv;
     struct rte_eth_dev_info info;
     struct rte_ether_addr eth_addr;
     int diag;
@@ -1448,8 +1446,6 @@ dpdk_eth_dev_init(struct netdev_dpdk *dev)
     memcpy(dev->hwaddr.ea, eth_addr.addr_bytes, ETH_ADDR_LEN);
     rte_eth_link_get_nowait(dev->port_id, &dev->link);
 
-    mbp_priv = rte_mempool_get_priv(dev->dpdk_mp->mp);
-    dev->buf_size = mbp_priv->mbuf_data_room_size - RTE_PKTMBUF_HEADROOM;
     return 0;
 }
 
