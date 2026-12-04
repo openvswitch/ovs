@@ -1606,11 +1606,17 @@ vhost_common_construct(struct netdev *netdev)
                             DPDK_DEV_VHOST, socket_id);
 }
 
+static int dpdk_vhost_driver_unregister(struct netdev_dpdk *dev,
+                                        char *vhost_id)
+    OVS_EXCLUDED(dpdk_mutex)
+    OVS_EXCLUDED(dev->mutex);
+
 static int
 netdev_dpdk_vhost_construct(struct netdev *netdev)
 {
     struct netdev_dpdk *dev = netdev_dpdk_cast(netdev);
     const char *name = netdev->name;
+    char *vhost_id = NULL;
     int err;
 
     /* 'name' is appended to 'vhost_sock_dir' and used to create a socket in
@@ -1637,6 +1643,8 @@ netdev_dpdk_vhost_construct(struct netdev *netdev)
     if (err) {
         VLOG_ERR("vhost-user socket device setup failure for socket %s\n",
                  dev->vhost_id);
+        free(dev->vhost_id);
+        dev->vhost_id = NULL;
         goto out;
     } else {
         fatal_signal_add_file_to_unlink(dev->vhost_id);
@@ -1679,11 +1687,22 @@ netdev_dpdk_vhost_construct(struct netdev *netdev)
 
 out:
     if (err) {
-        free(dev->vhost_id);
+        vhost_id = dev->vhost_id;
         dev->vhost_id = NULL;
     }
 
     ovs_mutex_unlock(&dpdk_mutex);
+
+    if (vhost_id) {
+        if (dpdk_vhost_driver_unregister(dev, vhost_id)) {
+            VLOG_ERR("%s: Unable to unregister vhost driver for "
+                     "socket '%s'.\n", name, vhost_id);
+        } else {
+            fatal_signal_remove_file_to_unlink(vhost_id);
+        }
+    }
+    free(vhost_id);
+
     VLOG_WARN_ONCE("dpdkvhostuser ports are considered deprecated;  "
                    "please migrate to dpdkvhostuserclient ports.");
     return err;
