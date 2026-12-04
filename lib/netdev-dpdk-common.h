@@ -34,6 +34,7 @@
 #include "openvswitch/vlog.h"
 #include "ovs-thread.h"
 #include "packets.h"
+#include "util.h"
 
 struct dpdk_tx_queue;
 struct dpdk_qos_ingress_policer;
@@ -96,67 +97,23 @@ struct netdev_dpdk_sw_stats {
 
 struct netdev_dpdk_common {
     PADDED_MEMBERS(CACHE_LINE_SIZE,
-        uint16_t port_id;
-
-        /* If true, device was attached by rte_eth_dev_attach(). */
-        bool attached;
-        /* If true, rte_eth_dev_start() was successfully called. */
-        bool started;
-        /* If true, this is a port representor. */
-        bool is_representor;
-        struct eth_addr hwaddr;
-        /* 1 pad bytes here. */
-        int mtu;
-        int socket_id;
         int max_packet_len;
         enum netdev_flags flags;
-        int link_reset_cnt;
-        union {
-            /* Device arguments for dpdk ports. */
-            char *devargs;
-            /* Identifier used to distinguish vhost devices from each other. */
-            char *vhost_id;
-        };
         struct dpdk_tx_queue *tx_q;
-        struct rte_eth_link link;
-    );
-
-    PADDED_MEMBERS(CACHE_LINE_SIZE,
-        struct ovs_mutex mutex;
         struct dpdk_mp *dpdk_mp;
-
-        /* virtio identifier for vhost devices. */
-        ovsrcu_index vid;
-
-        /* True if vHost device is 'up' and has been reconfigured at least
-         * once. */
-        bool vhost_reconfigured;
-
-        atomic_uint8_t vhost_tx_retries_max;
-
-        /* Flags for virtio features recovery mechanism. */
-        uint8_t virtio_features_state;
-
-        /* 1 pad byte here. */
-    );
-
-    PADDED_MEMBERS(CACHE_LINE_SIZE,
-        struct netdev up;
-        struct ovs_list list_node;
 
         /* QoS configuration and lock for the device. */
         OVSRCU_TYPE(struct dpdk_qos_conf *) qos_conf;
 
         /* Ingress Policer. */
         OVSRCU_TYPE(struct dpdk_qos_ingress_policer *) ingress_policer;
-        uint32_t policer_rate;
-        uint32_t policer_burst;
 
-        /* Array of vhost rxq states, see vring_state_changed. */
-        bool *vhost_rxq_enabled;
+        /* No datapath fields below for this block. */
 
-        /* Ensures that Rx metadata delivery is configured only once. */
-        bool rx_metadata_delivery_configured;
+        int mtu;
+        int socket_id;
+        uint32_t hw_ol_features;
+        struct eth_addr hwaddr;
     );
 
     PADDED_MEMBERS(CACHE_LINE_SIZE,
@@ -164,76 +121,22 @@ struct netdev_dpdk_common {
         struct netdev_dpdk_sw_stats *sw_stats;
         /* Protects stats. */
         rte_spinlock_t stats_lock;
-        /* 36 pad bytes here. */
     );
 
-    PADDED_MEMBERS(CACHE_LINE_SIZE,
-        /* The following properties cannot be changed when a device is running,
-         * so we remember the request and update them next time
-         * netdev_dpdk*_reconfigure() is called. */
-        int requested_mtu;
-        int requested_n_txq;
-        /* User input for n_rxq (see dpdk_set_rxq_config). */
-        int user_n_rxq;
-        /* user_n_rxq + an optional rx steering queue (see
-         * netdev_dpdk_reconfigure). This field is different from the other
-         * requested_* fields as it may contain a different value than the user
-         * input. */
-        int requested_n_rxq;
-        int requested_rxq_size;
-        int requested_txq_size;
+    /* No datapath fields below for the rest of the structure. */
 
-        /* Number of rx/tx descriptors for physical devices. */
-        int rxq_size;
-        int txq_size;
+    struct netdev up;
 
-        /* Socket ID detected when vHost device is brought up. */
-        int requested_socket_id;
-
-        /* Ignored by DPDK for vhost-user backends, only for VDUSE. */
-        uint8_t vhost_max_queue_pairs;
-
-        /* Denotes whether vHost port is client/server mode. */
-        uint64_t vhost_driver_flags;
-
-        /* DPDK-ETH Flow control. */
-        struct rte_eth_fc_conf fc_conf;
-
-        /* DPDK-ETH hardware offload features,
-         * from the enum set 'dpdk_hw_ol_features'. */
-        uint32_t hw_ol_features;
-
-        /* Properties for link state change detection mode.
-         * If lsc_interrupt_mode is set to false, poll mode is used,
-         * otherwise interrupt mode is used. */
-        bool requested_lsc_interrupt_mode;
-        bool lsc_interrupt_mode;
-
-        /* VF configuration. */
-        struct eth_addr requested_hwaddr;
-
-        /* Requested rx queue steering flags,
-         * from the enum set 'dpdk_rx_steer_flags'. */
-        uint64_t requested_rx_steer_flags;
-        uint64_t rx_steer_flags;
-        size_t rx_steer_flows_num;
-        struct rte_flow **rx_steer_flows;
-    );
-
-    PADDED_MEMBERS(CACHE_LINE_SIZE,
-        /* Names of all XSTATS counters. */
-        struct rte_eth_xstat_name *rte_xstats_names;
-        int rte_xstats_names_size;
-        int rte_xstats_ids_size;
-        uint64_t *rte_xstats_ids;
-    );
+    /* The following properties cannot be changed when a device is running,
+     * so we remember the request and update them next time
+     * netdev_dpdk*_reconfigure() is called. */
+    int requested_mtu;
+    int requested_n_txq;
+    int requested_n_rxq;
+    int requested_socket_id;
+    uint32_t policer_rate;
+    uint32_t policer_burst;
 };
-
-static inline struct netdev_dpdk_common *
-netdev_dpdk_common_cast(const struct netdev *netdev)
-{
-    return CONTAINER_OF(netdev, struct netdev_dpdk_common, up);
-}
 
 enum dpdk_hw_ol_features {
     NETDEV_RX_CHECKSUM_OFFLOAD = 1 << 0,
