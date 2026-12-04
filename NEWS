@@ -22,6 +22,10 @@ Post-v4.0.0
      (e.g. ovsdb-server, ovsdb-client) now link only libopenvswitchutils.
      Programs that link libopenvswitch must now also link libopenvswitchutils
      (handled automatically via pkg-config).
+   - DPDK:
+     * The netdev-dpdk code has been split into multiple files.
+       Log messages from the common part are now emitted by the
+       'netdev_dpdk_common' module in addition to 'netdev_dpdk'.
 
 
 v4.0.0 - 17 Aug 2026
