@@ -222,7 +222,9 @@ OVSDB_CHECK_POSITIVE([integer overflow detection],
       [["i", "-=", 9223372036854775807]],
       [["i", "*=", 3037000500]],
       [["i", "/=", -1]],
-      [["i", "/=", 0]]]' \
+      [["i", "/=", 0]],
+      [["i", "*=", 0]],
+      [["i", "*=", -3037000500]]]' \
     '[{"i": 0},
       {"i": 1},
       {"i": -1},
@@ -292,6 +294,24 @@ row 3: domain error: Division by zero.
 row 4: domain error: Division by zero.
 row 5: domain error: Division by zero.
 row 6: domain error: Division by zero.
+
+mutation  7:
+row 0: no change
+row 1: {"i":0}
+row 2: {"i":0}
+row 3: {"i":0}
+row 4: {"i":0}
+row 5: {"i":0}
+row 6: {"i":0}
+
+mutation  8:
+row 0: no change
+row 1: {"i":-3037000500}
+row 2: {"i":3037000500}
+row 3: range error: Result of "*=" operation is out of range.
+row 4: range error: Result of "*=" operation is out of range.
+row 5: range error: Result of "*=" operation is out of range.
+row 6: range error: Result of "*=" operation is out of range.
 ], [mutation])
 
 OVSDB_CHECK_POSITIVE([executing mutations on integers with constraints],
