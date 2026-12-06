@@ -1450,6 +1450,7 @@ static inline ovs_be32 get_erspan_ts(enum erspan_ts_gra gra)
 #define GTPU_P_MASK     0x10
 #define GTPU_E_MASK     0x04
 #define GTPU_S_MASK     0x02
+#define GTPU_PN_MASK    0x01
 
 /* GTP-U UDP port. */
 #define GTPU_DST_PORT   2152
