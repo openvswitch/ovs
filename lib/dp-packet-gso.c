@@ -188,6 +188,8 @@ dp_packet_gso__(struct dp_packet *p, struct dp_packet_batch **batches,
     bool udp_tnl;
     bool gre_tnl;
 
+    dp_packet_trim_l2_pad(p);
+
     tso_segsz = dp_packet_get_tso_segsz(p);
     ovs_assert(tso_segsz);
     n_segs = dp_packet_gso_nr_segs(p);

@@ -440,6 +440,16 @@ dp_packet_set_l2_pad_size(struct dp_packet *b, uint16_t pad_size)
     b->l2_pad_size = pad_size;
 }
 
+/* Removes any L2 padding from the end of packet 'b'. */
+static inline void
+dp_packet_trim_l2_pad(struct dp_packet *b)
+{
+    if (OVS_UNLIKELY(dp_packet_l2_pad_size(b))) {
+        dp_packet_set_size(b, dp_packet_size(b) - dp_packet_l2_pad_size(b));
+        dp_packet_set_l2_pad_size(b, 0);
+    }
+}
+
 static inline void *
 dp_packet_l2_5(const struct dp_packet *b)
 {
