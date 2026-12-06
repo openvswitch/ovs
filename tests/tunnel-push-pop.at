@@ -272,6 +272,89 @@ AT_CHECK([grep -q 'GTP-U: Receive non-IP packet' ovs-vswitchd.log], [1])
 OVS_VSWITCHD_STOP(["/receive tunnel port not found/d"])
 AT_CLEANUP
 
+AT_SETUP([tunnel_push_pop - gtpu decap with extension header])
+OVS_VSWITCHD_START([add-port br0 p0 -- set Interface p0 type=dummy dnl
+                    ofport_request=1 other-config:hwaddr=aa:55:aa:55:00:00])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy],
+         [0])
+AT_CHECK([ovs-vsctl add-port int-br t1 -- set Interface t1 type=gtpu \
+                    options:remote_ip=1.1.2.92 options:key=123 \
+                    ofport_request=2])
+
+AT_CHECK([ovs-appctl netdev-dummy/ip4addr br0 1.1.2.88/24], [0], [OK
+])
+AT_CHECK([ovs-ofctl add-flow br0 action=normal])
+AT_CHECK([ovs-ofctl add-flow int-br "cookie=0x1,in_port=2,ip,actions=drop"])
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 dnl
+'recirc_id(0),in_port(100),eth(src=f8:bc:12:44:34:b6,dst=ff:ff:ff:ff:ff:ff),dnl
+eth_type(0x0806),arp(sip=1.1.2.92,tip=1.1.2.88,op=2,sha=f8:bc:12:44:34:b6,dnl
+tha=00:00:00:00:00:00)'])
+AT_CHECK([ovs-appctl time/warp 1000], [0], [ignore])
+AT_CHECK([ovs-appctl revalidator/wait])
+
+dnl G-PDU with only the E flag set, as sent on the 5G N3 interface: the
+dnl optional field is there, followed by a PDU Session Container (QFI 9).
+m4_define([GTPU_EXT_PKT], m4_join([],
+dnl eth(src=00:1b:21:3c:ab:64,dst=aa:55:aa:55:00:00,type=0x0800)
+[aa55aa550000001b213cab640800],
+dnl ipv4(src=1.1.2.92,dst=1.1.2.88,proto=17,tot_len=72)
+[4500004800010000401173ef0101025c01010258],
+dnl udp(src=4789,dst=2152,len=52)
+[12b5086800340000],
+dnl gtpu(flags=0x34,msgtype=255,len=36,teid=123)
+[34ff00240000007b],
+dnl gtpu optional field: next extension is a PDU Session Container.
+[00000085],
+dnl PDU Session Container: len=1, UL PDU, QFI=9, no next extension.
+[01100900],
+dnl ipv4(src=30.0.0.1,dst=30.0.0.2,proto=1,tot_len=28)
+[4500001c000100008001fedd1e0000011e000002],
+dnl icmp(type=0,code=0)
+[0000ffff00000000]))
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 GTPU_EXT_PKT])
+AT_CHECK([ovs-appctl time/warp 1000], [0], [ignore])
+AT_CHECK([ovs-ofctl dump-ports int-br | grep 'port  2'], [0], [dnl
+  port  2: rx pkts=1, bytes=28, drop=?, errs=?, frame=?, over=?, crc=?
+])
+AT_CHECK([ovs-ofctl dump-flows int-br | grep 'cookie=0x1,' | dnl
+          grep -c 'n_packets=1,'], [0], [1
+])
+
+dnl Same packet, but with an extension header length of 0: dropped.
+m4_define([GTPU_EXT_LEN0_PKT], m4_join([],
+[aa55aa550000001b213cab640800],
+[4500004800010000401173ef0101025c01010258],
+[12b5086800340000],
+[34ff00240000007b],
+[00000085],
+dnl PDU Session Container with len=0.
+[00100900],
+[4500001c000100008001fedd1e0000011e000002],
+[0000ffff00000000]))
+
+dnl The optional field announces an extension header that is missing: dropped.
+m4_define([GTPU_EXT_TRUNC_PKT], m4_join([],
+[aa55aa550000001b213cab640800],
+dnl ipv4(src=1.1.2.92,dst=1.1.2.88,proto=17,tot_len=40)
+[45000028000100004011740f0101025c01010258],
+dnl udp(src=4789,dst=2152,len=20)
+[12b5086800140000],
+dnl gtpu(flags=0x34,msgtype=255,len=4,teid=123)
+[34ff00040000007b],
+[00000085]))
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 GTPU_EXT_LEN0_PKT])
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 GTPU_EXT_TRUNC_PKT])
+AT_CHECK([ovs-appctl time/warp 1000], [0], [ignore])
+AT_CHECK([ovs-ofctl dump-ports int-br | grep 'port  2'], [0], [dnl
+  port  2: rx pkts=1, bytes=28, drop=?, errs=?, frame=?, over=?, crc=?
+])
+CHECK_COVERAGE([datapath_drop_tunnel_pop_error], [2])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([tunnel_push_pop - action])
 
 OVS_VSWITCHD_START([add-port br0 p0 -- set Interface p0 type=dummy ofport_request=1 other-config:hwaddr=aa:55:aa:55:00:00])
