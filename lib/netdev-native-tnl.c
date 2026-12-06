@@ -831,15 +831,24 @@ netdev_gtpu_pop_header(struct dp_packet *packet)
     tnl->tun_id = be32_to_be64(get_16aligned_be32(&gtph->teid));
 
     if (tnl->gtpu_msgtype == GTPU_MSGTYPE_GPDU) {
-        struct ip_header *ip;
+        const struct ip_header *ip;
 
+        gtpu_hlen = GTPU_HLEN;
         if (gtph->md.flags & GTPU_S_MASK) {
-            gtpu_hlen = GTPU_HLEN + sizeof(struct gtpuhdr_opt);
-        } else {
-            gtpu_hlen = GTPU_HLEN;
+            gtpu_hlen += sizeof(struct gtpuhdr_opt);
         }
-        ip = ALIGNED_CAST(struct ip_header *, (char *)gtph + gtpu_hlen);
+        if (gtpu_hlen > dp_packet_l4_size(packet)) {
+            goto err;
+        }
+        if (gtpu_hlen == dp_packet_l4_size(packet)) {
+            /* G-PDU without a payload.  Keep the original packet, as for
+             * the other messages below. */
+            packet->packet_type = htonl(PT_ETH);
+            return packet;
+        }
 
+        ip = ALIGNED_CAST(const struct ip_header *,
+                          (char *) dp_packet_l4(packet) + gtpu_hlen);
         if (IP_VER(ip->ip_ihl_ver) == 4) {
             packet->packet_type = htonl(PT_IPV4);
         } else if (IP_VER(ip->ip_ihl_ver) == 6) {
