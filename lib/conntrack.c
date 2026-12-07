@@ -54,6 +54,23 @@ COVERAGE_DEFINE(conntrack_l4csum_checked);
 COVERAGE_DEFINE(conntrack_l4csum_err);
 COVERAGE_DEFINE(conntrack_lookup_natted_miss);
 
+/* Conntrack salts its hash tables with a random value.  That value,
+ * and the fully-random NAT port paths, must not be predictable from
+ * an observed random_uint32() output.  Because nat_get_unique_tuple()
+ * interprets a zero value as the NAT_PERSISTENT case this never
+ * returns 0. */
+static uint32_t
+ct_random_uint32(void)
+{
+    uint32_t value;
+
+    do {
+        value = cs_random_uint32();
+    } while (!value);
+
+    return value;
+}
+
 struct conn_lookup_ctx {
     struct conn_key key;
     struct conn *conn;
@@ -247,7 +264,7 @@ conntrack_init(void)
     /* This value can be used during init (e.g. timeout_policy_init()),
      * set it first to ensure it is available.
      */
-    ct->hash_basis = random_uint32();
+    ct->hash_basis = ct_random_uint32();
 
     ovs_rwlock_init(&ct->resources_lock);
     ovs_rwlock_wrlock(&ct->resources_lock);
@@ -2378,7 +2395,7 @@ another_round:
 
     if (attempts < range && attempts >= 16) {
         attempts /= 2;
-        curr = min + (random_uint32() % range);
+        curr = min + (ct_random_uint32() % range);
         goto another_round;
     }
 
