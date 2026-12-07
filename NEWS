@@ -5,6 +5,9 @@ v3.6.4 - xx xxx xxxx
        being sent to the flow pipeline with ct_state=invalid.  RFC 791
        allows IPv4 overlap reassembly.  IPv4 and IPv6 are handled the
        same way for simplicity.
+   - IPsec:
+     * Restricted characters in custom 'ipsec_*' options.  Double quotes are
+       not allowed, use '{...}' for values with spaces in Libreswan.
    - DPDK:
      * OVS validated with DPDK 24.11.6.
 
