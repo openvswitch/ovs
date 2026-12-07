@@ -97,8 +97,8 @@ m4_define([IPSEC_ADD_TUNNEL],
             [OVS_WAIT_UNTIL([test $(IPSEC_STATUS_N($1, loaded)) -eq 1])],
             [OVS_WAIT_UNTIL([test $(IPSEC_STATUS_N($1, loaded)) -eq 2])])
       ])
-m4_define([IPSEC_ADD_TUNNEL_LEFT], [IPSEC_ADD_TUNNEL(left, $1, $2)])
-m4_define([IPSEC_ADD_TUNNEL_RIGHT], [IPSEC_ADD_TUNNEL(right, $1, $2)])
+m4_define([IPSEC_ADD_TUNNEL_LEFT], [IPSEC_ADD_TUNNEL(left, [$1], [$2])])
+m4_define([IPSEC_ADD_TUNNEL_RIGHT], [IPSEC_ADD_TUNNEL(right, [$1], [$2])])
 
 dnl CHECK_LIBRESWAN()
 dnl
@@ -410,6 +410,130 @@ dnl Set up IPsec tunnel on 'right' host
 IPSEC_ADD_TUNNEL_RIGHT([geneve],
                        [options:remote_ip=fd01::101 options:psk=swordfish])
 CHECK_ESP_TRAFFIC
+
+OVS_TRAFFIC_VSWITCHD_STOP()
+AT_CLEANUP
+
+AT_SETUP([IPsec -- Libreswan (ipv4, geneve, custom options)])
+AT_KEYWORDS([ipsec libreswan ipv4 geneve psk custom options])
+dnl Note: Geneve test may not work on older kernels due to CVE-2020-25645
+dnl https://bugzilla.redhat.com/show_bug.cgi?id=1883988
+
+CHECK_LIBRESWAN()
+OVS_TRAFFIC_VSWITCHD_START()
+IPSEC_SETUP_UNDERLAY()
+
+dnl Set up hosts.
+IPSEC_ADD_NODE_LEFT(10.1.1.1, 10.1.1.2)
+IPSEC_ADD_NODE_RIGHT(10.1.1.2, 10.1.1.1)
+
+dnl A script that must never be executed by pluto.
+AT_CHECK([printf '#!/bin/sh\ntouch %s/updown-executed\n' "$(pwd)"],
+         [0], [stdout])
+AT_CHECK([mv stdout updown.sh])
+AT_CHECK([chmod +x updown.sh])
+
+dnl Set up IPsec tunnel on 'left' host with both valid and invalid options.
+IPSEC_ADD_TUNNEL_LEFT([geneve],
+ [options:remote_ip=10.1.1.2 options:psk=swordfish \
+  options:ipsec_ike=aes256-sha2_256-modp2048,aes128-sha2_256-modp2048 \
+  options:ipsec_esp=aes256-sha2_256,aes128-sha2_256 \
+  options:ipsec_rekeyfuzz=50% \
+  options:ipsec_leftupdown=$(pwd)/updown.sh \
+  options:ipsec_LeftUpDown=$(pwd)/updown.sh \
+  options:ipsec_rightUPDOWN=$(pwd)/updown.sh \
+  options:ipsec_ALSO=prevent_unencrypted_geneve \
+  'options:"ipsec_mobike\n"=yes' \
+  options:ipsec_ikev2='"insist\n"' \
+  options:ipsec_dpdaction='"clear\" leftupdown=\"/x"'])
+
+dnl Set up IPsec tunnel on 'right' host with only valid options.
+IPSEC_ADD_TUNNEL_RIGHT([geneve],
+ [options:remote_ip=10.1.1.1 options:psk=swordfish \
+  options:ipsec_ike=aes256-sha2_256-modp2048,aes128-sha2_256-modp2048 \
+  options:ipsec_esp=aes256-sha2_256,aes128-sha2_256 \
+  options:ipsec_rekeyfuzz=50%])
+CHECK_ESP_TRAFFIC
+
+dnl Valid options must be in the config.
+AT_CHECK([grep -c 'ike=aes256-sha2_256-modp2048,aes128-sha2_256-modp2048$' \
+            $ovs_base/left/ipsec.conf], [0], [2
+])
+AT_CHECK([grep -c 'esp=aes256-sha2_256,aes128-sha2_256$' \
+            $ovs_base/left/ipsec.conf], [0], [2
+])
+AT_CHECK([grep -c 'rekeyfuzz=50%$' $ovs_base/left/ipsec.conf], [0], [2
+])
+
+dnl Invalid ones must not.
+AT_CHECK([grep -i -E 'updown|also|mobike|dpdaction' \
+            $ovs_base/left/ipsec.conf], [1])
+AT_CHECK([grep -E '^ *ikev2=' $ovs_base/left/ipsec.conf], [0], [dnl
+    ikev2=insist
+])
+AT_CHECK([test -e updown-executed], [1])
+
+AT_CHECK([grep -oE "(Custom option|Invalid) .*" left/ovs-monitor-ipsec.log \
+            | sort -u], [0], [dnl
+Custom option 'also' is not allowed.
+Custom option 'leftupdown' is not allowed.
+Custom option 'rightupdown' is not allowed.
+Invalid custom option name: 'mobike\n'
+Invalid value for custom option 'dpdaction': 'clear" leftupdown="/x'
+Invalid value for custom option 'ikev2': 'insist\n'
+])
+
+OVS_TRAFFIC_VSWITCHD_STOP()
+AT_CLEANUP
+
+AT_SETUP([IPsec -- Libreswan - unsafe configuration values])
+AT_KEYWORDS([ipsec libreswan ipv4 geneve psk])
+
+CHECK_LIBRESWAN()
+OVS_TRAFFIC_VSWITCHD_START()
+IPSEC_SETUP_UNDERLAY()
+
+IPSEC_ADD_NODE_LEFT([10.1.1.1], [10.1.1.254])
+
+m4_define([INJECT], ['"$1\n    leftupdown=/tmp/x"'])
+
+dnl Global configuration.
+OVS_VSCTL_LEFT(set Open_vSwitch . \
+                 other_config:ipsec_skb_mark=INJECT([0/1]))
+OVS_WAIT_UNTIL([grep -q "Invalid characters in the IPsec configuration" \
+                 left/ovs-monitor-ipsec.log])
+OVS_VSCTL_LEFT(remove Open_vSwitch . other_config ipsec_skb_mark)
+
+dnl IPSEC_ADD_BAD_TUNNEL([name], [options])
+m4_define([IPSEC_ADD_BAD_TUNNEL], [
+  OVS_VSCTL_LEFT(add-port br-ipsec "$1" -- set Interface "$1" type=geneve $2)
+  OVS_WAIT_UNTIL([grep -F "invalid configuration: invalid characters" \
+                    left/ovs-monitor-ipsec.log | grep -q -F "$1"])
+])
+
+IPSEC_ADD_BAD_TUNNEL([tun1],
+  [options:remote_ip=10.1.1.2 options:psk=swordfish \
+   options:local_ip=INJECT([10.1.1.1])])
+IPSEC_ADD_BAD_TUNNEL([tun2],
+  [options:remote_ip=INJECT([10.1.1.2]) options:psk=swordfish])
+IPSEC_ADD_BAD_TUNNEL([tun3],
+  [options:remote_ip=10.1.1.2 options:psk=INJECT([swordfish])])
+IPSEC_ADD_BAD_TUNNEL([tun4],
+  [options:remote_ip=10.1.1.2 options:psk='"sword\"fish"'])
+IPSEC_ADD_BAD_TUNNEL([tun5],
+  [options:remote_ip=10.1.1.2 options:remote_name=INJECT([right])])
+IPSEC_ADD_BAD_TUNNEL([$(printf 'tun6\n    leftupdown=/tmp/x')],
+  [options:remote_ip=10.1.1.2 options:psk=swordfish])
+
+dnl A valid tunnel should still be loaded and none of the injected options
+dnl should make it into the configuration files.
+IPSEC_ADD_TUNNEL_LEFT([geneve],
+                      [options:remote_ip=10.1.1.2 options:psk=swordfish])
+AT_CHECK([grep -i updown $ovs_base/left/ipsec.conf], [1])
+AT_CHECK([grep -i updown $ovs_base/left/secrets], [1])
+AT_CHECK([grep -E '^conn tun[[1-6]]' $ovs_base/left/ipsec.conf], [1])
+AT_CHECK([grep -c '^conn tun-' $ovs_base/left/ipsec.conf], [0], [2
+])
 
 OVS_TRAFFIC_VSWITCHD_STOP()
 AT_CLEANUP
