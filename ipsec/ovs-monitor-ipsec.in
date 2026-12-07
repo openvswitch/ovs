@@ -672,7 +672,7 @@ conn prevent_unencrypted_vxlan
         self.conf_file = None
 
     def clear_tunnel_state(self, tunnel):
-        if tunnel.conf["remote_cert"]:
+        if tunnel.conf["remote_cert"] and tunnel.conf["remote_name"]:
             name = self.CERT_PREFIX + tunnel.conf["remote_name"]
             self._nss_delete_cert(name)
 
@@ -988,9 +988,12 @@ conn prevent_unencrypted_vxlan
         Returns False if the 'cert' is not in the database in the end,
         True otherwise."""
 
-        certs = set()
-        with open(cert) as f:
-            certs = self._pem_get_certs(f.read())
+        try:
+            with open(cert) as f:
+                certs = self._pem_get_certs(f.read())
+        except (OSError, ValueError) as e:
+            vlog.warn("Failed to read certificate %s: %s" % (cert, e))
+            return False
 
         while True:
             current = self._nss_get_cert(name)
