@@ -332,6 +332,14 @@ And in the following connection profiles::
         leftprotoport=udp
         rightprotoport=udp/4789
 
+For security reasons, options with ``updown`` or ``also`` in their names are
+not allowed.  Names of custom options may only contain letters, digits, ``_``
+and ``-``.  Values may not contain double quotes or non-printable characters.
+Options that do not meet these requirements are ignored.  Values with spaces
+can be passed as is to strongSwan, and enclosed in curly braces for Libreswan::
+
+    # ovs-vsctl set interface tun options:ipsec_leftid="{C=US, O=Example}"
+
 Troubleshooting
 ---------------
 

@@ -78,6 +78,13 @@ RECONCILIATION_INTERVAL = 15  # seconds
 TIMEOUT_EXPIRED = 137  # Exit code for a SIGKILL (128 + 9).
 
 
+def is_safe_string(s):
+    """Checks that a value written into ipsec configuration can't escape its
+    line.  Quotes are not allowed, since strongSwan allows multi-line quoted
+    strings."""
+    return s.isprintable() and '"' not in s
+
+
 def run_command(args, description=None,
                 warn_on_failure=True, stderr_ignore=[]):
     """ This function runs the process args[0] with args[1:] arguments
@@ -1062,6 +1069,34 @@ class IPsecTunnel(object):
         self.status = {}
         self.update_conf(row)
 
+    def parse_custom_options(self, options):
+        result = {}
+
+        charset = re.compile(r'[a-z0-9_\-]+')
+        not_allowed = ("updown", "also")
+
+        for key, value in options.items():
+            if not key.startswith("ipsec_"):
+                continue
+
+            k = key[len("ipsec_"):].lower()
+
+            if any(s in k for s in not_allowed):
+                vlog.warn("Custom option %r is not allowed." % k)
+                continue
+
+            if not charset.fullmatch(k):
+                vlog.warn("Invalid custom option name: %r" % k)
+                continue
+
+            if not is_safe_string(value):
+                vlog.warn("Invalid value for custom option %r: %r" %
+                          (k, value))
+                continue
+
+            result[k] = value
+        return result
+
     def update_conf(self, row):
         """This function updates IPsec tunnel configuration by using 'row'
         from OVSDB interface table.  If configuration was actually changed
@@ -1090,12 +1125,8 @@ class IPsecTunnel(object):
             "remote_name": remote_name,
             "local_name": monitor.conf["pki"]["local_name"],
             "psk": options.get("psk"),
-            "custom_options": {}}
-
-        # add custom ipsec options to the connection
-        for key, value in options.items():
-            if key.startswith("ipsec_"):
-                new_conf["custom_options"][key[len("ipsec_"):]] = value
+            "custom_options": self.parse_custom_options(options),
+        }
 
         if self.conf != new_conf:
             # Configuration was updated in OVSDB.  Validate it and figure
@@ -1181,6 +1212,14 @@ class IPsecTunnel(object):
 
         if not self.conf["remote_ip"]:
             self.invalid_reason = ": 'remote_ip' is not set"
+            return False
+
+        # These values are written into ipsec.conf and ipsec.secrets.
+        if any(v and not is_safe_string(v)
+               for v in (self.name, self.conf["local_ip"],
+                         self.conf["remote_ip"], self.conf["remote_name"],
+                         self.conf["psk"], self.conf["remote_cert"])):
+            self.invalid_reason = ": invalid characters"
             return False
 
         if self.conf["psk"]:
@@ -1320,6 +1359,10 @@ class IPsecMonitor(object):
                 is_valid = True
         elif not pki[0] and not pki[1] and not pki[2]:
             is_valid = True
+
+        if any(v and not is_safe_string(v) for v in pki + [skb_mark]):
+            vlog.warn("Invalid characters in the IPsec configuration.")
+            return
 
         if not is_valid:
             vlog.warn("The cert and key configuration is not valid. "

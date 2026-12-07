@@ -13,6 +13,9 @@ Post-v4.0.0
    - ovs-vswitchd:
      * Mirror filters now accept masked fields, e.g. "ip,nw_src=10.0.0.0/24"
        in the "filter" column of the Mirror table.
+   - IPsec:
+     * Restricted characters in custom 'ipsec_*' options.  Double quotes are
+       not allowed, use '{...}' for values with spaces in Libreswan.
    - The libopenvswitch library has been split into libopenvswitch (datapath,
      OpenFlow, netdev) and libopenvswitchutils (utilities, containers, I/O,
      OVSDB client).  Programs that do not need the datapath functionality
