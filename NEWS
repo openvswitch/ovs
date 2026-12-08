@@ -26,6 +26,7 @@ Post-v4.0.0
      * The netdev-dpdk code has been split into multiple files.
        Log messages from the common part are now emitted by the
        'netdev_dpdk_common' module in addition to 'netdev_dpdk'.
+     * Add support for DPDK 26.11.
 
 
 v4.0.0 - 17 Aug 2026

@@ -460,8 +460,8 @@
           time DPDK is initialized. When set to <code>false</code> (the
           default), OVS will instruct DPDK to skip probing devices at
           initialization, unless <ref column="other_config" key="dpdk-extra"/>
-          already contains allowed or blocked devices. This is required when
-          declaring DPDK ports using the
+          already contains allowed or blocked devices, or explicitly controls
+          device probing. This is required when declaring DPDK ports using the
           <code>class=eth,mac=XX:XX:XX:XX:XX:XX</code> syntax.
         </p>
         <p>
@@ -476,8 +476,10 @@
           Note that this option has no effect when
           <ref column="other_config" key="dpdk-extra"/> contains allowed
           (<code>-a</code> or <code>--allow</code>) or blocked
-          (<code>-b</code> or <code>--block</code>) devices, as DPDK will
-          honor those specifications regardless of this setting.
+          (<code>-b</code> or <code>--block</code>) devices, or any of the
+          auto-probing options (<code>-A</code>, <code>--auto-probing</code>
+          or <code>--no-auto-probing</code>), as DPDK will honor those
+          specifications regardless of this setting.
         </p>
         <p>
           Defaults to <code>false</code>.

@@ -14,7 +14,7 @@ jobs:
       dependencies: gcc libnuma-dev libxdp-dev ninja-build pkgconf
       CC: gcc
       DPDK_GIT: https://github.com/DPDK/dpdk
-      DPDK_VER: 25.11.2
+      DPDK_VER: 26.11
     name: dpdk gcc
     outputs:
       dpdk_key: ${{ steps.gen_dpdk_key.outputs.key }}
