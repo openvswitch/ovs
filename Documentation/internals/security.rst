@@ -25,6 +25,15 @@
 Security Process
 ================
 
+.. important::
+   Report security issues **only** to security@openvswitch.org.
+
+   The Open vSwitch project **does not** operate or endorse any bug bounty
+   program.  Any website, organization, or other third party advertising
+   such a program is not affiliated with the project.  Please do not
+   submit vulnerability details to any such third party; send them only
+   to security@openvswitch.org.
+
 This is a proposed security vulnerability reporting and handling process for
 Open vSwitch. It is based on the OpenStack vulnerability management process
 described at https://wiki.openstack.org/wiki/Vulnerability\_Management.
