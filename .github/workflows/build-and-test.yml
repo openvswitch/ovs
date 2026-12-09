@@ -548,8 +548,9 @@ jobs:
 
   build-osx:
     env:
-      CC:    clang
-      OPTS:  --disable-ssl
+      GH_TOKEN: ${{ github.token }}
+      CC:       clang
+      OPTS:     --disable-ssl
 
     name:    osx clang --disable-ssl
     runs-on: macos-26-intel
@@ -565,12 +566,20 @@ jobs:
       run:  |
         echo "$HOME/bin"        >> $GITHUB_PATH
         echo "$HOME/.local/bin" >> $GITHUB_PATH
+        echo "/opt/local/bin:/opt/local/sbin" >> $GITHUB_PATH
     - name: set up python
       uses: actions/setup-python@v6
       with:
         python-version: ${{ env.python_default }}
+    - name: install MacPorts
+      run: |
+        set -x
+        gh release download --repo macports/macports-base \
+            --pattern "*26-Tahoe.pkg" --output MacPorts.pkg
+        sudo installer -pkg MacPorts.pkg -target /
+        sudo port selfupdate
     - name: install dependencies
-      run:  brew install automake libtool
+      run:  sudo port install automake libtool
     - name: prepare
       run:  ./.ci/osx-prepare.sh
     - name: build
