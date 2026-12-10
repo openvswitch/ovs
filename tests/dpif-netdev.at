@@ -3382,6 +3382,11 @@ dnl Helpers for the TSO, L2 padding and truncation tests.
 dnl
 dnl Flows to compose packets with 'ovs-ofctl compose-packet'.
 
+m4_define([TCP4_FLOW], [m4_join([,],
+  [tcp,eth_src=8a:bf:7e:2f:05:84,eth_dst=0a:8f:39:4f:e0:73],
+  [nw_src=192.168.123.2,nw_dst=192.168.123.1,nw_ttl=64],
+  [tp_src=54392,tp_dst=5201,tcp_flags=ack])])
+
 dnl UDP4_FLOW([TTL]) uses TTL 64 by default.
 m4_define([UDP4_FLOW], [m4_join([,],
   [udp,eth_src=8a:bf:7e:2f:05:84,eth_dst=0a:8f:39:4f:e0:73],
@@ -3392,6 +3397,11 @@ dnl HEX_ZEROS([BYTES])
 dnl
 dnl Expands into the hex of BYTES zero bytes.
 m4_define([HEX_ZEROS], [$(printf '%0*d' m4_eval([$1 * 2]) 0)])
+
+dnl HEX_PAD([BYTES])
+dnl
+dnl Expands into the hex of BYTES bytes of non-zero padding.
+m4_define([HEX_PAD], [$(printf 'ff%.0s' $(seq $1))])
 
 dnl COMPOSE_PACKET([FILE], [FLOW], [PAYLOAD])
 dnl
@@ -3405,6 +3415,26 @@ dnl PACKET_HEAD([FILE], [BYTES])
 dnl
 dnl Expands into the hex of the first BYTES bytes of the packet in FILE.
 m4_define([PACKET_HEAD], [$(cut -c 1-m4_eval([$2 * 2]) $1)])
+
+dnl HEX16([VALUE]), HEX32([VALUE])
+dnl
+dnl Expand into the hex of 16 and 32 bit VALUE.
+m4_define([HEX16], [m4_eval([$1], 16, 4)])
+m4_define([HEX32], [m4_eval([$1], 16, 8)])
+
+dnl TCP4_HDR([LEN], [ID], [IP_CSUM], [SEQ], [TCP_CSUM])
+dnl
+dnl Expands into the hex of TCP4_FLOW packet headers:
+dnl   Ether(dst='0a:8f:39:4f:e0:73', src='8a:bf:7e:2f:05:84')/
+dnl   IP(src='192.168.123.2', dst='192.168.123.1', len=LEN, id=ID, ttl=64,
+dnl      chksum=IP_CSUM)/
+dnl   TCP(sport=54392, dport=5201, seq=SEQ, flags='A', window=0,
+dnl       chksum=TCP_CSUM)
+dnl Checksums are hex strings.
+m4_define([TCP4_HDR], [m4_join([],
+  [0a8f394fe0738abf7e2f05840800],
+  [4500], HEX16([$1]), HEX16([$2]), [00004006], [$3], [c0a87b02c0a87b01],
+  [d4781451], HEX32([$4]), [0000000050100000], [$5], [0000])])
 
 AT_SETUP([dpif-netdev - tso])
 AT_KEYWORDS([userspace offload])
@@ -3878,6 +3908,91 @@ AT_CHECK([ovs-pcap p2-tx.pcap | wc -l], [0], [4
 AT_CHECK([ovs-pcap p3-tx.pcap | wc -l], [0], [2
 ])
 
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - tso + truncate + l2 padding])
+AT_KEYWORDS([userspace offload])
+dnl A TSO packet with a long L2 padding is truncated in two ways: into the
+dnl payload, and to its length without the padding.  The truncation happens
+dnl before segmentation, so the result doesn't depend on the TSO support of
+dnl the output port.  The padding must not end up in the segments.
+OVS_VSWITCHD_START(
+  [set Open_vSwitch . other_config:userspace-tso-enable=true -- \
+   add-br br1 -- set bridge br1 datapath-type=dummy -- \
+   add-port br1 p1 -- set Interface p1 type=dummy -- \
+   add-port br1 p2 -- set Interface p2 type=dummy -- \
+   add-port br1 p3 -- set Interface p3 type=dummy])
+
+dnl p1 receives TSO packets.  p2 doesn't support TSO, p3 does.
+AT_CHECK([ovs-vsctl set Interface p1 options:ol_tso_segsz=500 -- \
+                    set Interface p2 options:tx_pcap=p2.pcap -- \
+                    set Interface p3 options:tx_pcap=p3.pcap \
+                                     options:ol_tso_segsz=500])
+
+AT_CHECK([ovs-ofctl add-flow br1 "in_port=p1,actions=dnl
+output(port=p2,max_len=100),output(port=p2,max_len=1054),dnl
+output(port=p3,max_len=100),output(port=p3,max_len=1054)"])
+
+dnl IPv4/TCP packet with 1000 bytes of payload (1054 bytes) and its first
+dnl 500 byte segment.
+COMPOSE_PACKET([tcp4], [TCP4_FLOW], [1000])
+COMPOSE_PACKET([tcp4_seg1], [TCP4_FLOW], [500])
+
+dnl Send the packet with 600 bytes of non-zero L2 padding.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 "$(cat tcp4)HEX_PAD([600])"])
+
+dnl p2 segments in software.
+AT_CHECK_UNQUOTED([ovs-pcap p2.pcap], [0], [dnl
+dnl Truncated to 100 bytes: too short to be segmented.
+PACKET_HEAD([tcp4], [100])
+dnl Only the padding cut off, first segment.
+$(cat tcp4_seg1)
+dnl Only the padding cut off, second segment.
+TCP4_HDR([540], [1], [0187], [500], [4bce])HEX_ZEROS([500])
+])
+
+dnl p3 leaves the segmentation to HW.
+AT_CHECK_UNQUOTED([ovs-pcap p3.pcap], [0], [dnl
+dnl Truncated to 100 bytes.
+PACKET_HEAD([tcp4], [100])
+dnl Only the padding cut off.
+$(cat tcp4)
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - check_pkt_len + truncate + l2 padding])
+dnl check_pkt_len after a truncate action checks the length to be sent,
+dnl without the L2 padding.
+OVS_VSWITCHD_START(
+  [add-port br0 p1 -- set Interface p1 type=dummy ofport_request=1 -- \
+   add-port br0 p2 -- set Interface p2 type=dummy ofport_request=2 \
+                                         options:tx_pcap=p2.pcap -- \
+   add-port br0 p3 -- set Interface p3 type=dummy ofport_request=3 \
+                                         options:tx_pcap=p3.pcap])
+
+AT_CHECK([ovs-appctl revalidator/pause])
+on_exit 'ovs-appctl revalidator/resume'
+AT_CHECK([ovs-appctl dpctl/add-flow \
+            "in_port(1),eth(),eth_type(0x0800),ipv4(frag=no)" \
+            "trunc(100),check_pkt_len(size=200,gt(2),le(3))"])
+
+dnl IPv4/UDP packet with 2 bytes of payload (44 bytes).
+COMPOSE_PACKET([udp4], [UDP4_FLOW], [2])
+
+dnl Send the packet with 600 bytes of non-zero L2 padding.  After truncation
+dnl to 100 bytes, 56 bytes of padding remain.  The packet itself is only 44
+dnl bytes long, so it takes the 'le' branch.
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 "$(cat udp4)HEX_PAD([600])"])
+
+AT_CHECK([ovs-pcap p2.pcap], [0], [])
+AT_CHECK_UNQUOTED([ovs-pcap p3.pcap], [0], [dnl
+$(cat udp4)HEX_PAD([56])
+])
+
+AT_CHECK([ovs-appctl revalidator/resume])
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
