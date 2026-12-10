@@ -1197,6 +1197,23 @@ AT_CHECK([echo "OPT_PKT" | sed -e "s/0a000002/c0a80101/" -e "s/eeee/dd2e/" > exp
 AT_CHECK([echo "MICROGRAM" >> expout])
 AT_CHECK([tail -n 2 p2.pcap.txt], [0], [expout])
 
+dnl IPv4 header without payload, and the same header with the modified
+dnl destination IP address.  The IP checksum must be updated.
+m4_define([IP_ONLY_FLOW], [m4_join([,],
+  [ip,eth_src=bb:bb:bb:bb:bb:bb,eth_dst=aa:aa:aa:aa:aa:aa],
+  [nw_src=10.0.0.1,nw_dst=$1,nw_proto=253])])
+AT_CHECK([ovs-ofctl compose-packet --bare 'IP_ONLY_FLOW([10.0.0.2])'], [0],
+         [stdout])
+AT_CHECK([mv stdout ip_only])
+AT_CHECK([ovs-ofctl compose-packet --bare 'IP_ONLY_FLOW([192.168.1.1])'],
+         [0], [stdout])
+AT_CHECK([mv stdout ip_only_expected])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 $(cat ip_only)])
+AT_CHECK_UNQUOTED([ovs-pcap p2.pcap | tail -n 1], [0], [dnl
+$(cat ip_only_expected)
+])
+
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
