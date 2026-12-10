@@ -3387,6 +3387,11 @@ m4_define([TCP4_FLOW], [m4_join([,],
   [nw_src=192.168.123.2,nw_dst=192.168.123.1,nw_ttl=64],
   [tp_src=54392,tp_dst=5201,tcp_flags=ack])])
 
+m4_define([TCP6_FLOW], [m4_join([,],
+  [tcp6,eth_src=8a:bf:7e:2f:05:84,eth_dst=0a:8f:39:4f:e0:73],
+  [ipv6_src=2001:cafe::88,ipv6_dst=2001:cafe::92,nw_ttl=64],
+  [tp_src=54392,tp_dst=5201,tcp_flags=ack])])
+
 dnl UDP4_FLOW([TTL]) uses TTL 64 by default.
 m4_define([UDP4_FLOW], [m4_join([,],
   [udp,eth_src=8a:bf:7e:2f:05:84,eth_dst=0a:8f:39:4f:e0:73],
@@ -3435,6 +3440,65 @@ m4_define([TCP4_HDR], [m4_join([],
   [0a8f394fe0738abf7e2f05840800],
   [4500], HEX16([$1]), HEX16([$2]), [00004006], [$3], [c0a87b02c0a87b01],
   [d4781451], HEX32([$4]), [0000000050100000], [$5], [0000])])
+
+dnl TCP6_HDR([PLEN], [SEQ], [TCP_CSUM])
+dnl
+dnl Expands into the hex of TCP6_FLOW packet headers:
+dnl   Ether(dst='0a:8f:39:4f:e0:73', src='8a:bf:7e:2f:05:84')/
+dnl   IPv6(src='2001:cafe::88', dst='2001:cafe::92', plen=PLEN, hlim=64)/
+dnl   TCP(sport=54392, dport=5201, seq=SEQ, flags='A', window=0,
+dnl       chksum=TCP_CSUM)
+dnl The checksum is a hex string.
+m4_define([TCP6_HDR], [m4_join([],
+  [0a8f394fe0738abf7e2f058486dd],
+  [60000000], HEX16([$1]), [0640],
+  [2001cafe0000000000000000000000882001cafe000000000000000000000092],
+  [d4781451], HEX32([$2]), [0000000050100000], [$3], [0000])])
+
+dnl Hex of the tunnel headers pushed with TNL_UNDERLAY_SETUP:
+dnl   Ether(dst='aa:bb:cc:00:00:01', src='aa:55:aa:55:00:03')/
+dnl   IP(src='1.1.2.88', dst='1.1.2.92', len=LEN, id=ID, flags='DF', ttl=64,
+dnl      chksum=IP_CSUM)/
+dnl followed by the tunnel header.  Checksums are hex strings.
+m4_define([TNL_IP4_HDR], [m4_join([],
+  [aabbcc000001aa55aa5500030800],
+  [4500], HEX16([$1]), HEX16([$2]), [400040], [$3], [$4],
+  [010102580101025c])])
+
+dnl TNL_VXLAN_HDR([LEN], [ID], [IP_CSUM], [UDP_CSUM]):
+dnl   UDP(sport=57363, dport=4789, len=LEN-20, chksum=UDP_CSUM)/VXLAN(vni=123)
+m4_define([TNL_VXLAN_HDR], [m4_join([],
+  TNL_IP4_HDR([$1], [$2], [11], [$3]),
+  [e01312b5], HEX16([$1 - 20]), [$4], [0800000000007b00])])
+
+dnl TNL_GENEVE_HDR([LEN], [ID], [IP_CSUM], [UDP_CSUM]):
+dnl   UDP(sport=57363, dport=6081, len=LEN-20, chksum=UDP_CSUM)/
+dnl   GENEVE(vni=123, proto=0x6558)
+m4_define([TNL_GENEVE_HDR], [m4_join([],
+  TNL_IP4_HDR([$1], [$2], [11], [$3]),
+  [e01317c1], HEX16([$1 - 20]), [$4], [0000655800007b00])])
+
+dnl TNL_GRE_HDR([LEN], [ID], [IP_CSUM]):
+dnl   GRE(key_present=1, key=123, proto=0x6558)
+m4_define([TNL_GRE_HDR], [m4_join([],
+  TNL_IP4_HDR([$1], [$2], [2f], [$3]),
+  [200065580000007b])])
+
+dnl TNL_UNDERLAY_SETUP
+dnl
+dnl Sets up the route from 1.1.2.88 on 'br1' to 1.1.2.92 via 'p1'.  Also fixes
+dnl the tunnel UDP source port to 57363.  Otherwise, the port depends on a hash
+dnl that may differ between builds.
+m4_define([TNL_UNDERLAY_SETUP], [
+  AT_CHECK([ovs-appctl netdev-dummy/ip4addr br1 1.1.2.88/24], [0], [OK
+])
+  AT_CHECK([ovs-appctl tnl/neigh/set br1 1.1.2.92 aa:bb:cc:00:00:01], [0],
+           [OK
+])
+  AT_CHECK([ovs-appctl tnl/egress_port_range 57363 57363], [0], [OK
+])
+  AT_CHECK([ovs-ofctl add-flow br1 actions=output:p1])
+])
 
 AT_SETUP([dpif-netdev - tso])
 AT_KEYWORDS([userspace offload])
@@ -4101,6 +4165,214 @@ AT_CHECK([ovs-pcap p10.pcap], [0], [])
 
 AT_CHECK([ovs-appctl dpctl/del-flows])
 AT_CHECK([ovs-appctl revalidator/resume])
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - truncate + checksum offload])
+dnl dec_ttl leaves the IP checksum to be filled in on output, either by HW
+dnl or in software.  It must still be filled in for truncated packets.  The
+dnl test checks a port with the IP checksum offload and a tunnel.
+OVS_VSWITCHD_START([add-br br1 -- set bridge br1 datapath-type=dummy \
+                       other-config:hwaddr=aa:55:aa:55:00:03 \
+                    -- add-port br1 p1 -- set Interface p1 type=dummy \
+                       ofport_request=1])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy \
+                    -- add-port int-br t1 -- set Interface t1 type=vxlan \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       ofport_request=2 \
+                    -- add-port int-br p2 -- set Interface p2 type=dummy \
+                       ofport_request=3 options:tx_pcap=p2.pcap \
+                       options:ol_ip_tx_csum=true \
+                    -- add-port int-br p3 -- set Interface p3 type=dummy \
+                       ofport_request=4 options:ol_ip_rx_csum_set_good=true])
+TNL_UNDERLAY_SETUP
+AT_CHECK([ovs-vsctl set Interface p1 options:tx_pcap=p1.pcap])
+
+dnl Truncate into the payload (100) and right after the IP header (34).
+AT_CHECK([ovs-ofctl add-flow int-br "in_port=p3,actions=dec_ttl,dnl
+output(port=p2,max_len=100),output(port=p2,max_len=34),dnl
+output(port=t1,max_len=100)"])
+
+dnl IPv4/UDP packet with 200 bytes of payload, and the same packet with the
+dnl TTL decremented.
+COMPOSE_PACKET([udp4], [UDP4_FLOW], [200])
+COMPOSE_PACKET([udp4_ttl], [UDP4_FLOW([63])], [200])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p3 "$(cat udp4)"])
+
+dnl First 100 and 34 bytes of the packet with the decremented TTL and a
+dnl correct IP checksum.
+AT_CHECK_UNQUOTED([ovs-pcap p2.pcap], [0], [dnl
+PACKET_HEAD([udp4_ttl], [100])
+PACKET_HEAD([udp4_ttl], [34])
+])
+
+dnl The first one, encapsulated.
+AT_CHECK_UNQUOTED([ovs-pcap p1.pcap], [0], [dnl
+TNL_VXLAN_HDR([136], [0], [33b0], [0000])dnl
+PACKET_HEAD([udp4_ttl], [100])
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - tunnel + truncate + checksum offload])
+AT_KEYWORDS([userspace offload])
+dnl Two tunnel packets are truncated into the inner headers on the underlay.
+dnl The first one has the inner UDP checksum left to HW.  The second one is a
+dnl TSO packet.  Without the inner headers, they can't be sent as tunnel
+dnl packets.  Their checksums are completed before truncation, and the tunnel
+dnl offloads and TSO are dropped.
+OVS_VSWITCHD_START([set Open_vSwitch . other_config:userspace-tso-enable=true \
+                    -- add-br br1 -- set bridge br1 datapath-type=dummy \
+                       other-config:hwaddr=aa:55:aa:55:00:03 \
+                    -- add-port br1 p1 -- set Interface p1 type=dummy \
+                       ofport_request=1 options:ol_l4_tx_csum=true \
+                       options:ol_out_ip_tx_csum=true \
+                       options:ol_out_udp_tx_csum=true])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy \
+                    -- add-port int-br t1 -- set Interface t1 type=vxlan \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       options:csum=true ofport_request=2 \
+                    -- add-port int-br p2 -- set Interface p2 type=dummy \
+                       ofport_request=3 \
+                       options:ol_l4_rx_csum_set_partial=true \
+                    -- add-port int-br p3 -- set Interface p3 type=dummy \
+                       ofport_request=4 options:ol_tso_segsz=500 \
+                       options:ol_l4_rx_csum_set_partial=true])
+TNL_UNDERLAY_SETUP
+AT_CHECK([ovs-vsctl set Interface p1 options:tx_pcap=p1.pcap])
+
+dnl 64 bytes are the outer headers and the inner Ethernet header.
+AT_CHECK([ovs-ofctl add-flow br1 "actions=output(port=p1,max_len=64)"])
+AT_CHECK([ovs-ofctl add-flow int-br "actions=output:t1"])
+
+dnl IPv4/UDP packet with 200 bytes of payload.  IPv4/TCP packet with 1001
+dnl bytes of payload, which is not a multiple of the segment size.
+COMPOSE_PACKET([udp4], [UDP4_FLOW], [200])
+COMPOSE_PACKET([tcp4], [TCP4_FLOW], [1001])
+
+AT_CHECK([ovs-appctl vlog/set netdev_dummy:dbg])
+AT_CHECK([ovs-appctl netdev-dummy/receive p2 "$(cat udp4)"])
+AT_CHECK([ovs-appctl netdev-dummy/receive p3 "$(cat tcp4)"])
+
+AT_CHECK_UNQUOTED([ovs-pcap p1.pcap], [0], [dnl
+dnl UDP packet.
+TNL_VXLAN_HDR([278], [0], [3322], [bedc])dnl
+PACKET_HEAD([udp4], [14])
+dnl
+dnl TSO packet.
+TNL_VXLAN_HDR([1091], [0], [2ff5], [bba4])dnl
+PACKET_HEAD([tcp4], [14])
+])
+
+AT_CHECK([grep -o 'Tx: packet with csum .*' ovs-vswitchd.log], [0], [dnl
+Tx: packet with csum IP good, L4 good, tunnel none, dnl
+inner csum IP unknown, inner L4 unknown, segsz 0
+Tx: packet with csum IP good, L4 good, tunnel none, dnl
+inner csum IP unknown, inner L4 unknown, segsz 0
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - tso + truncate above mtu])
+AT_KEYWORDS([userspace offload])
+dnl A TSO packet is truncated to a length above the MTU of the output port,
+dnl which supports TSO.  The packet still needs segmentation, so it must stay
+dnl a TSO packet instead of being dropped as oversized.
+OVS_VSWITCHD_START(
+  [set Open_vSwitch . other_config:userspace-tso-enable=true -- \
+   add-br br1 -- set bridge br1 datapath-type=dummy -- \
+   add-port br1 p1 -- set Interface p1 type=dummy -- \
+   add-port br1 p2 -- set Interface p2 type=dummy])
+
+AT_CHECK([ovs-vsctl set Interface p1 options:ol_tso_segsz=500 -- \
+                    set Interface p2 options:tx_pcap=p2.pcap \
+                                     options:ol_tso_segsz=500 \
+                                     mtu_request=600])
+
+AT_CHECK([ovs-ofctl add-flow br1 "in_port=p1,actions=dnl
+output(port=p2,max_len=800),output(port=p2,max_len=400)"])
+
+dnl IPv4/TCP packet with 1000 bytes of payload.
+COMPOSE_PACKET([tcp4], [TCP4_FLOW], [1000])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 "$(cat tcp4)"])
+
+AT_CHECK_UNQUOTED([ovs-pcap p2.pcap], [0], [dnl
+dnl Truncated to 800 bytes.  The 746 bytes of payload still need two segments.
+PACKET_HEAD([tcp4], [800])
+dnl Truncated to 400 bytes.  The 346 bytes of payload fit into one segment.
+PACKET_HEAD([tcp4], [400])
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - truncate into headers])
+AT_KEYWORDS([userspace offload])
+dnl Packets are truncated into their headers.  They must not keep the offsets
+dnl and offloads of the cut headers.  Otherwise, the software segmentation and
+dnl checksum fallbacks read past the end of the packet.
+OVS_VSWITCHD_START(
+  [set Open_vSwitch . other_config:userspace-tso-enable=true -- \
+   add-br br1 -- set bridge br1 datapath-type=dummy -- \
+   add-port br1 p1 -- set Interface p1 type=dummy ofport_request=1 -- \
+   add-port br1 p2 -- set Interface p2 type=dummy ofport_request=2 -- \
+   add-port br1 p3 -- set Interface p3 type=dummy ofport_request=3])
+
+dnl p1 receives TSO packets with the segment size of 50 bytes.  p2 receives
+dnl packets with the L4 checksum to be completed.  p3 has no offloads.
+AT_CHECK([ovs-vsctl \
+            set Interface p1 options:ol_tso_segsz=50 -- \
+            set Interface p2 options:ol_l4_rx_csum_set_partial=true -- \
+            set Interface p3 options:tx_pcap=p3.pcap])
+
+dnl Truncate in the IP header (20), in the IPv4 TCP header (40) and in the
+dnl TCP payload (114).
+AT_CHECK([ovs-ofctl add-flow br1 "actions=output(port=p3,max_len=20),dnl
+output(port=p3,max_len=40),output(port=p3,max_len=114)"])
+
+dnl IPv4/TCP and IPv6/TCP packets with 100 bytes of payload and their first
+dnl 50 byte segments.
+COMPOSE_PACKET([tcp4], [TCP4_FLOW], [100])
+COMPOSE_PACKET([tcp4_seg1], [TCP4_FLOW], [50])
+COMPOSE_PACKET([tcp6], [TCP6_FLOW], [100])
+COMPOSE_PACKET([tcp6_seg1], [TCP6_FLOW], [50])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 "$(cat tcp4)"])
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 "$(cat tcp6)"])
+AT_CHECK([ovs-appctl netdev-dummy/receive p2 "$(cat tcp4)"])
+AT_CHECK([ovs-appctl netdev-dummy/receive p2 "$(cat tcp6)"])
+
+AT_CHECK_UNQUOTED([ovs-pcap p3.pcap], [0], [dnl
+dnl IPv4 TSO packet, truncated to 20 and 40 bytes.
+PACKET_HEAD([tcp4], [20])
+PACKET_HEAD([tcp4], [40])
+dnl IPv4 TSO packet, truncated to 114 bytes.  It has 60 bytes of payload left,
+dnl so it is segmented into 50 and 10 byte segments.
+$(cat tcp4_seg1)
+TCP4_HDR([50], [1], [0371], [50], [4f7a])HEX_ZEROS([10])
+dnl IPv6 TSO packet, truncated to 20, 40 and 114 bytes.  The last one has
+dnl only 40 bytes of payload left, so it is not segmented.
+PACKET_HEAD([tcp6], [20])
+PACKET_HEAD([tcp6], [40])
+PACKET_HEAD([tcp6], [114])
+dnl IPv4 packet with the checksum offload, truncated to 20, 40 and 114 bytes.
+dnl The TCP checksum of the last one is completed over the truncated payload.
+dnl It stays the same, because the payload is all zeros and the pseudo-header
+dnl uses the length from the IP header.
+PACKET_HEAD([tcp4], [20])
+PACKET_HEAD([tcp4], [40])
+PACKET_HEAD([tcp4], [114])
+dnl IPv6 packet with the checksum offload, truncated to 20, 40 and 114 bytes.
+dnl The TCP checksum of the last one is completed over the truncated payload.
+PACKET_HEAD([tcp6], [20])
+PACKET_HEAD([tcp6], [40])
+TCP6_HDR([120], [0], [efc9])HEX_ZEROS([40])
+])
+
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
