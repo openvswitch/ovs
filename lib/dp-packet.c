@@ -554,6 +554,16 @@ dp_packet_compare_offsets(struct dp_packet *b1, struct dp_packet *b2,
     return true;
 }
 
+/* Truncates 'p' to 'len' bytes.  The L2 padding is cut off first. */
+void
+dp_packet_truncate(struct dp_packet *p, uint32_t len)
+{
+    uint32_t cut = dp_packet_size(p) - len;
+
+    dp_packet_set_size(p, len);
+    p->l2_pad_size -= MIN(cut, p->l2_pad_size);
+}
+
 void
 dp_packet_tnl_outer_ol_send_prepare(struct dp_packet *p,
                                     uint64_t flags)
