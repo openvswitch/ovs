@@ -264,6 +264,7 @@ bool dp_packet_compare_offsets(struct dp_packet *good,
                                struct dp_packet *test,
                                struct ds *err_str);
 void dp_packet_ol_send_prepare(struct dp_packet *, uint64_t);
+void dp_packet_truncate(struct dp_packet *, uint32_t len);
 
 
 /* Frees memory that 'b' points to, as well as 'b' itself. */
@@ -851,7 +852,7 @@ dp_packet_apply_cutlen(struct dp_packet *b)
     uint32_t cutlen = dp_packet_get_cutlen(b);
 
     if (OVS_UNLIKELY(cutlen < dp_packet_size(b))) {
-        dp_packet_set_size(b, cutlen);
+        dp_packet_truncate(b, cutlen);
     }
     dp_packet_reset_cutlen(b);
 }
