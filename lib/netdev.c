@@ -946,6 +946,9 @@ netdev_push_header(const struct netdev *netdev,
     }
 
     DP_PACKET_BATCH_FOR_EACH (i, packet, batch) {
+        /* Remove L2 padding so it doesn't become tunnel payload. */
+        dp_packet_trim_l2_pad(packet);
+
         if (!supported_offloads || dp_packet_tunnel(packet)) {
             dp_packet_ol_send_prepare(packet, 0);
         }
