@@ -570,14 +570,105 @@ dp_packet_compare_offsets(struct dp_packet *b1, struct dp_packet *b2,
     return true;
 }
 
-/* Truncates 'p' to 'len' bytes.  The L2 padding is cut off first. */
+/* Returns true if the first 'len' bytes of the packet 'p' contain a complete
+ * IPv4 header at 'ofs'. */
+static bool
+dp_packet_ipv4_hdr_complete(const struct dp_packet *p, uint16_t ofs,
+                            uint32_t len)
+{
+    const struct ip_header *ip;
+
+    if (ofs == UINT16_MAX || ofs + IP_HEADER_LEN > len) {
+        return false;
+    }
+    ip = dp_packet_at_assert(p, ofs, IP_HEADER_LEN);
+    return ofs + IP_IHL(ip->ip_ihl_ver) * 4 <= len;
+}
+
+/* Returns true if the first 'len' bytes of the packet 'p' contain a complete
+ * L4 header at 'ofs'. */
+static bool
+dp_packet_l4_hdr_complete(const struct dp_packet *p, uint16_t ofs,
+                          uint32_t len, bool tcp, bool sctp)
+{
+    size_t hdr_len = tcp ? TCP_HEADER_LEN
+                     : sctp ? SCTP_HEADER_LEN : UDP_HEADER_LEN;
+
+    if (ofs == UINT16_MAX || ofs + hdr_len > len) {
+        return false;
+    }
+    if (tcp) {
+        const struct tcp_header *th = dp_packet_at_assert(p, ofs, hdr_len);
+
+        hdr_len = TCP_OFFSET(th->tcp_ctl) * 4;
+    }
+    return ofs + hdr_len <= len;
+}
+
+/* Truncates 'p' to 'len' bytes.  Drops the offsets of the headers past the
+ * end and the checksum offloads of incomplete headers.  Also drops TSO, if
+ * the remaining TCP payload fits into one segment. */
 void
 dp_packet_truncate(struct dp_packet *p, uint32_t len)
 {
+    uint16_t *ofs[] = { &p->l2_5_ofs, &p->l3_ofs, &p->l4_ofs,
+                        &p->inner_l3_ofs, &p->inner_l4_ofs };
     uint32_t cut = dp_packet_size(p) - len;
+    uint16_t tso_segsz;
+
+    if (cut <= p->l2_pad_size) {
+        dp_packet_set_size(p, len);
+        p->l2_pad_size -= cut;
+        return;
+    }
+
+    if (dp_packet_tunnel(p) && p->inner_l4_ofs != UINT16_MAX
+        && !dp_packet_l4_hdr_complete(p, p->inner_l4_ofs, len,
+                                      dp_packet_inner_l4_proto_tcp(p),
+                                      dp_packet_inner_l4_proto_sctp(p))) {
+        /* Tunnel offloads need the inner headers.  Complete the checksums
+         * while the headers are still there. */
+        dp_packet_set_tso_segsz(p, 0);
+        dp_packet_ol_send_prepare(p, 0);
+        p->offloads &= ~DP_PACKET_OL_TUNNEL_MASK;
+    }
 
     dp_packet_set_size(p, len);
-    p->l2_pad_size -= MIN(cut, p->l2_pad_size);
+    p->l2_pad_size = 0;
+
+    for (size_t i = 0; i < ARRAY_SIZE(ofs); i++) {
+        if (*ofs[i] != UINT16_MAX && *ofs[i] > len) {
+            *ofs[i] = UINT16_MAX;
+        }
+    }
+
+    if (!dp_packet_ipv4_hdr_complete(p, p->l3_ofs, len)) {
+        p->offloads &= ~DP_PACKET_OL_IP_CKSUM_MASK;
+    }
+    if (!dp_packet_l4_hdr_complete(p, p->l4_ofs, len,
+                                   dp_packet_l4_proto_tcp(p),
+                                   dp_packet_l4_proto_sctp(p))) {
+        p->offloads &= ~DP_PACKET_OL_L4_CKSUM_MASK;
+    }
+    if (!dp_packet_ipv4_hdr_complete(p, p->inner_l3_ofs, len)) {
+        p->offloads &= ~DP_PACKET_OL_INNER_IP_CKSUM_MASK;
+    }
+    if (!dp_packet_l4_hdr_complete(p, p->inner_l4_ofs, len,
+                                   dp_packet_inner_l4_proto_tcp(p),
+                                   dp_packet_inner_l4_proto_sctp(p))) {
+        p->offloads &= ~DP_PACKET_OL_INNER_L4_CKSUM_MASK;
+    }
+
+    tso_segsz = dp_packet_get_tso_segsz(p);
+    if (tso_segsz) {
+        uint32_t payload_len = dp_packet_tunnel(p)
+                               ? dp_packet_get_inner_tcp_payload_length(p)
+                               : dp_packet_get_tcp_payload_length(p);
+
+        if (payload_len <= tso_segsz) {
+            dp_packet_set_tso_segsz(p, 0);
+        }
+    }
 }
 
 /* Checks if the packet 'p' is compatible with netdev_ol_flags 'flags'
