@@ -7825,6 +7825,8 @@ dp_netdev_input__(struct dp_netdev_pmd_thread *pmd,
      * appended to batches[k] of the 1st call to dp_netdev_input__(). */
     for (i = 0; i < n_batches; i++) {
         batches[i].flow->batch = NULL;
+        /* Keep the pending truncation of recirculated packets. */
+        batches[i].array.trunc = packets->trunc;
     }
 
     for (i = 0; i < n_batches; i++) {
