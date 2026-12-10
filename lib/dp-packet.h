@@ -147,7 +147,8 @@ struct dp_packet {
                                     * or UINT16_MAX. */
     uint16_t inner_l4_ofs;         /* Inner Transport-level header offset,
                                       or UINT16_MAX. */
-    uint32_t cutlen;               /* length in bytes to cut from the end. */
+    uint32_t cutlen;               /* Number of bytes to preserve on output,
+                                    * UINT32_MAX if not truncated. */
     ovs_be32 packet_type;          /* Packet type as defined in OpenFlow */
     enum OVS_PACKED_ENUM dp_packet_offload_mask offloads;
                                    /* Checksums status and offloads. */
@@ -819,35 +820,40 @@ dp_packet_set_tso_segsz(struct dp_packet *p, uint16_t s)
 static inline void
 dp_packet_reset_cutlen(struct dp_packet *b)
 {
-    b->cutlen = 0;
+    b->cutlen = UINT32_MAX;
 }
 
-static inline uint32_t
+/* Requests truncation of 'b' to 'max_len' bytes on output.  The packet is
+ * never truncated below the Ethernet header. */
+static inline void
 dp_packet_set_cutlen(struct dp_packet *b, uint32_t max_len)
 {
-    if (max_len < ETH_HEADER_LEN) {
-        max_len = ETH_HEADER_LEN;
-    }
-
-    if (max_len >= dp_packet_size(b)) {
-        b->cutlen = 0;
-    } else {
-        b->cutlen = dp_packet_size(b) - max_len;
-    }
-    return b->cutlen;
+    b->cutlen = MAX(max_len, ETH_HEADER_LEN);
 }
 
 static inline uint32_t
 dp_packet_get_cutlen(const struct dp_packet *b)
 {
-    /* Always in valid range if user uses dp_packet_set_cutlen. */
     return b->cutlen;
 }
 
+/* Returns the number of bytes of 'b' to be sent out. */
 static inline uint32_t
 dp_packet_get_send_len(const struct dp_packet *b)
 {
-    return dp_packet_size(b) - dp_packet_get_cutlen(b);
+    return MIN(dp_packet_size(b), dp_packet_get_cutlen(b));
+}
+
+/* Applies the requested truncation to 'b', if any. */
+static inline void
+dp_packet_apply_cutlen(struct dp_packet *b)
+{
+    uint32_t cutlen = dp_packet_get_cutlen(b);
+
+    if (OVS_UNLIKELY(cutlen < dp_packet_size(b))) {
+        dp_packet_set_size(b, cutlen);
+    }
+    dp_packet_reset_cutlen(b);
 }
 
 static inline void *
@@ -1033,8 +1039,7 @@ dp_packet_batch_apply_cutlen(struct dp_packet_batch *batch)
         struct dp_packet *packet;
 
         DP_PACKET_BATCH_FOR_EACH (i, packet, batch) {
-            dp_packet_set_size(packet, dp_packet_get_send_len(packet));
-            dp_packet_reset_cutlen(packet);
+            dp_packet_apply_cutlen(packet);
         }
         batch->trunc = false;
     }

@@ -3378,6 +3378,34 @@ AT_CHECK([ovs-vsctl remove Interface p1 options ol_ip_rx_csum_set_good])
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+dnl Helpers for the TSO, L2 padding and truncation tests.
+dnl
+dnl Flows to compose packets with 'ovs-ofctl compose-packet'.
+
+dnl UDP4_FLOW([TTL]) uses TTL 64 by default.
+m4_define([UDP4_FLOW], [m4_join([,],
+  [udp,eth_src=8a:bf:7e:2f:05:84,eth_dst=0a:8f:39:4f:e0:73],
+  [nw_src=192.168.123.2,nw_dst=192.168.123.1,nw_ttl=]m4_default([$1], [64]),
+  [udp_src=54392,udp_dst=5201])])
+
+dnl HEX_ZEROS([BYTES])
+dnl
+dnl Expands into the hex of BYTES zero bytes.
+m4_define([HEX_ZEROS], [$(printf '%0*d' m4_eval([$1 * 2]) 0)])
+
+dnl COMPOSE_PACKET([FILE], [FLOW], [PAYLOAD])
+dnl
+dnl Stores the hex of a FLOW packet with PAYLOAD zero bytes in FILE.
+m4_define([COMPOSE_PACKET],
+  [AT_CHECK([ovs-ofctl compose-packet --bare '$2' HEX_ZEROS([$3])], [0],
+            [stdout])
+   AT_CHECK([mv stdout $1])])
+
+dnl PACKET_HEAD([FILE], [BYTES])
+dnl
+dnl Expands into the hex of the first BYTES bytes of the packet in FILE.
+m4_define([PACKET_HEAD], [$(cut -c 1-m4_eval([$2 * 2]) $1)])
+
 AT_SETUP([dpif-netdev - tso])
 AT_KEYWORDS([userspace offload])
 OVS_VSWITCHD_START(
@@ -3850,6 +3878,36 @@ AT_CHECK([ovs-pcap p2-tx.pcap | wc -l], [0], [4
 AT_CHECK([ovs-pcap p3-tx.pcap | wc -l], [0], [2
 ])
 
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - truncate + push_vlan])
+dnl The truncate action limits the packet length on output, even if the
+dnl packet grows after the action.
+OVS_VSWITCHD_START(
+  [add-port br0 p1 -- set Interface p1 type=dummy ofport_request=1 -- \
+   add-port br0 p2 -- set Interface p2 type=dummy ofport_request=2 \
+                                         options:tx_pcap=p2.pcap])
+
+AT_CHECK([ovs-appctl revalidator/pause])
+on_exit 'ovs-appctl revalidator/resume'
+AT_CHECK([ovs-appctl dpctl/add-flow \
+            "in_port(1),eth(),eth_type(0x0800),ipv4(frag=no)" \
+            "trunc(100),push_vlan(vid=10,pcp=0),2"])
+
+dnl IPv4/UDP packet with 200 bytes of payload, and the same packet with the
+dnl VLAN header.
+COMPOSE_PACKET([udp4], [UDP4_FLOW], [200])
+COMPOSE_PACKET([udp4_vlan], [UDP4_FLOW,dl_vlan=10], [200])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 "$(cat udp4)"])
+
+dnl First 100 bytes of the packet with the VLAN header.
+AT_CHECK_UNQUOTED([ovs-pcap p2.pcap], [0], [dnl
+PACKET_HEAD([udp4_vlan], [100])
+])
+
+AT_CHECK([ovs-appctl revalidator/resume])
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 

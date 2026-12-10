@@ -1235,17 +1235,19 @@ dpif_execute_helper_cb(void *aux_, struct dp_packet_batch *packets_,
         }
 
         struct dp_packet *clone = NULL;
-        uint32_t cutlen = dp_packet_get_cutlen(packet);
-        if (cutlen && (type == OVS_ACTION_ATTR_OUTPUT
-                        || type == OVS_ACTION_ATTR_LB_OUTPUT
-                        || type == OVS_ACTION_ATTR_TUNNEL_PUSH
-                        || type == OVS_ACTION_ATTR_TUNNEL_POP
-                        || type == OVS_ACTION_ATTR_USERSPACE)) {
-            dp_packet_reset_cutlen(packet);
+        if (dp_packet_get_cutlen(packet) != UINT32_MAX
+            && (type == OVS_ACTION_ATTR_OUTPUT
+                || type == OVS_ACTION_ATTR_LB_OUTPUT
+                || type == OVS_ACTION_ATTR_TUNNEL_PUSH
+                || type == OVS_ACTION_ATTR_TUNNEL_POP
+                || type == OVS_ACTION_ATTR_USERSPACE)) {
             if (!should_steal) {
-                packet = clone = dp_packet_clone(packet);
+                clone = dp_packet_clone(packet);
+                dp_packet_reset_cutlen(packet);
+                packet = clone;
             }
-            dp_packet_set_size(packet, dp_packet_size(packet) - cutlen);
+            /* The datapath doesn't get 'cutlen'.  Truncate here. */
+            dp_packet_apply_cutlen(packet);
         }
 
         execute.packet = packet;
