@@ -1010,6 +1010,9 @@ netdev_push_header(const struct netdev *netdev,
     size_t i, size = dp_packet_batch_size(batch);
 
     DP_PACKET_BATCH_REFILL_FOR_EACH (i, size, packet, batch) {
+        /* Remove L2 padding so it doesn't become tunnel payload. */
+        dp_packet_trim_l2_pad(packet);
+
         if (OVS_UNLIKELY(data->tnl_type != OVS_VPORT_TYPE_GENEVE &&
                          data->tnl_type != OVS_VPORT_TYPE_VXLAN &&
                          data->tnl_type != OVS_VPORT_TYPE_GRE &&
