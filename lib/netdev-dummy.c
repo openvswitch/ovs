@@ -181,6 +181,8 @@ struct netdev_dummy {
 
     /* Set the segment size for netdev TSO support. */
     int ol_tso_segsz OVS_GUARDED;
+    /* Announce netdev VXLAN, Geneve and GRE tunnel TSO support. */
+    bool ol_tnl_tso OVS_GUARDED;
 };
 
 /* Max 'recv_queue_len' in struct netdev_dummy. */
@@ -870,6 +872,9 @@ netdev_dummy_get_config(const struct netdev *dev, struct smap *args)
 
     if (netdev->ol_tso_segsz && userspace_tso_enabled()) {
         smap_add_format(args, "ol_tso_segsz", "%d", netdev->ol_tso_segsz);
+        if (netdev->ol_tnl_tso) {
+            smap_add_format(args, "ol_tnl_tso", "%s", "true");
+        }
     }
 
     /* 'dummy-pmd' specific config. */
@@ -1057,6 +1062,17 @@ netdev_dummy_set_config(struct netdev *netdev_, const struct smap *args,
         if (netdev->ol_tso_segsz) {
             netdev_->ol_flags |= (NETDEV_TX_OFFLOAD_TCP_TSO
                                   | NETDEV_TX_OFFLOAD_TCP_CKSUM);
+        }
+        netdev->ol_tnl_tso = netdev->ol_tso_segsz
+                             && smap_get_bool(args, "ol_tnl_tso", false);
+        if (netdev->ol_tnl_tso) {
+            netdev_->ol_flags |= (NETDEV_TX_VXLAN_TNL_TSO
+                                  | NETDEV_TX_GENEVE_TNL_TSO
+                                  | NETDEV_TX_GRE_TNL_TSO);
+        } else {
+            netdev_->ol_flags &= ~(NETDEV_TX_VXLAN_TNL_TSO
+                                   | NETDEV_TX_GENEVE_TNL_TSO
+                                   | NETDEV_TX_GRE_TNL_TSO);
         }
     }
 
