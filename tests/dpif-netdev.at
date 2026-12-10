@@ -3917,6 +3917,302 @@ AT_CHECK_UNQUOTED([ovs-pcap p1.pcap | sort], [0], [dnl
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([dpif-netdev - tunnel tso + l2 padding])
+AT_KEYWORDS([userspace offload])
+dnl The L2 padding of TSO packets must not be encapsulated.  Otherwise, the
+dnl software segmentation after encapsulation puts it into the TCP payload.
+OVS_VSWITCHD_START([set Open_vSwitch . other_config:userspace-tso-enable=true \
+                    -- add-br br1 -- set bridge br1 datapath-type=dummy \
+                       other-config:hwaddr=aa:55:aa:55:00:03 \
+                    -- add-port br1 p1 -- set Interface p1 type=dummy \
+                       ofport_request=1])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy \
+                    -- add-port int-br t1 -- set Interface t1 type=vxlan \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       options:csum=true ofport_request=2 \
+                    -- add-port int-br t2 -- set Interface t2 type=gre \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       options:csum=false ofport_request=3], [0])
+TNL_UNDERLAY_SETUP
+
+dnl Packets from int-br are TSO packets.  The underlay port p1 has no
+dnl offloads, so the packets are segmented in software.
+AT_CHECK([ovs-vsctl set Interface int-br options:ol_tso_segsz=500 -- \
+                    set Interface p1 options:tx_pcap=p1.pcap])
+
+AT_CHECK([ovs-ofctl add-flow int-br in_port=LOCAL,actions=output:t1,output:t2])
+
+dnl IPv4/TCP and IPv6/TCP packets with 1000 bytes of payload and their first
+dnl 500 byte segments.
+COMPOSE_PACKET([tcp4], [TCP4_FLOW], [1000])
+COMPOSE_PACKET([tcp4_seg1], [TCP4_FLOW], [500])
+COMPOSE_PACKET([tcp6], [TCP6_FLOW], [1000])
+COMPOSE_PACKET([tcp6_seg1], [TCP6_FLOW], [500])
+
+dnl Send the packets with 10 bytes of non-zero L2 padding.
+AT_CHECK([ovs-appctl netdev-dummy/receive int-br "$(cat tcp4)HEX_PAD([10])"])
+AT_CHECK([ovs-appctl netdev-dummy/receive int-br "$(cat tcp6)HEX_PAD([10])"])
+
+dnl Each packet is sent in two 500 byte segments to each tunnel.
+AT_CHECK_UNQUOTED([ovs-pcap p1.pcap], [0], [dnl
+dnl IPv4, VXLAN, first segment.
+TNL_VXLAN_HDR([590], [0], [31ea], [bd99])dnl
+$(cat tcp4_seg1)
+dnl
+dnl IPv4, VXLAN, second segment.
+TNL_VXLAN_HDR([590], [1], [31e9], [bd99])dnl
+TCP4_HDR([540], [1], [0187], [500], [4bce])HEX_ZEROS([500])
+dnl
+dnl IPv4, GRE, first segment.
+TNL_GRE_HDR([582], [0], [31d4])dnl
+$(cat tcp4_seg1)
+dnl
+dnl IPv4, GRE, second segment.
+TNL_GRE_HDR([582], [1], [31d3])dnl
+TCP4_HDR([540], [1], [0187], [500], [4bce])HEX_ZEROS([500])
+dnl
+dnl IPv6, VXLAN, first segment.
+TNL_VXLAN_HDR([610], [0], [31d6], [5ef6])dnl
+$(cat tcp6_seg1)
+dnl
+dnl IPv6, VXLAN, second segment.
+TNL_VXLAN_HDR([610], [1], [31d5], [5ef6])dnl
+TCP6_HDR([520], [500], [ec09])HEX_ZEROS([500])
+dnl
+dnl IPv6, GRE, first segment.
+TNL_GRE_HDR([602], [0], [31c0])dnl
+$(cat tcp6_seg1)
+dnl
+dnl IPv6, GRE, second segment.
+TNL_GRE_HDR([602], [1], [31bf])dnl
+TCP6_HDR([520], [500], [ec09])HEX_ZEROS([500])
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - tunnel partial tso + l2 padding])
+AT_KEYWORDS([userspace offload])
+dnl Partial segmentation is used for tunnel TSO without the outer UDP checksum
+dnl offload.  If the payload is a multiple of the segment size, the packet is
+dnl left to HW as a whole.  Otherwise, the last segment is created in software
+dnl and the rest is left to HW.  The L2 padding must not change this: it must
+dnl not be encapsulated or passed to HW.
+OVS_VSWITCHD_START([set Open_vSwitch . other_config:userspace-tso-enable=true \
+                    -- add-br br1 -- set bridge br1 datapath-type=dummy \
+                       other-config:hwaddr=aa:55:aa:55:00:03 \
+                    -- add-port br1 p1 -- set Interface p1 type=dummy \
+                       ofport_request=1 \
+                    -- add-port br1 patch-int -- set Interface patch-int \
+                       type=patch options:peer=patch-br1 ofport_request=2])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy \
+                    -- add-port int-br t1 -- set Interface t1 type=vxlan \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       options:csum=true ofport_request=2 \
+                    -- add-port int-br t2 -- set Interface t2 type=geneve \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       options:csum=true ofport_request=3 \
+                    -- add-port int-br patch-br1 -- set Interface patch-br1 \
+                       type=patch options:peer=patch-int ofport_request=4],
+         [0])
+TNL_UNDERLAY_SETUP
+
+dnl Packets from int-br are TSO packets with the L4 checksum to be completed.
+dnl The underlay port p1 supports tunnel TSO, but not the outer UDP checksum
+dnl offload.
+AT_CHECK([ovs-vsctl \
+            set Interface int-br options:ol_tso_segsz=500 \
+                                 options:ol_l4_rx_csum_set_partial=true -- \
+            set Interface p1 options:tx_pcap=p1.pcap \
+                             options:ol_tso_segsz=500 \
+                             options:ol_tnl_tso=true])
+
+dnl IPv4/TCP and IPv6/TCP packets with 700, 1000 and 1200 bytes of payload.
+COMPOSE_PACKET([tcp4_700], [TCP4_FLOW], [700])
+COMPOSE_PACKET([tcp4_1000], [TCP4_FLOW], [1000])
+COMPOSE_PACKET([tcp4_1200], [TCP4_FLOW], [1200])
+COMPOSE_PACKET([tcp6_700], [TCP6_FLOW], [700])
+COMPOSE_PACKET([tcp6_1000], [TCP6_FLOW], [1000])
+COMPOSE_PACKET([tcp6_1200], [TCP6_FLOW], [1200])
+
+dnl SEND_TCP_PACKETS([PAYLOAD])
+dnl
+dnl Sends the IPv4/TCP and IPv6/TCP packets with PAYLOAD bytes of payload to
+dnl 'int-br'.  The packets have 10 bytes of non-zero L2 padding.
+m4_define([SEND_TCP_PACKETS], [
+  AT_CHECK([ovs-appctl netdev-dummy/receive int-br \
+              "$(cat tcp4_$1)HEX_PAD([10])"])
+  AT_CHECK([ovs-appctl netdev-dummy/receive int-br \
+              "$(cat tcp6_$1)HEX_PAD([10])"])
+])
+
+dnl Expected VXLAN and Geneve packets for each of the packets above.  The
+dnl inner TCP checksum is not filled in the packets left to HW.
+m4_define([PARTIAL_TCP4_700], [dnl
+dnl IPv4 700, VXLAN, 500 bytes left to HW.
+TNL_VXLAN_HDR([590], [0], [31ea], [bd99])dnl
+TCP4_HDR([540], [0], [0188], [0], [4cfa])HEX_ZEROS([500])
+dnl
+dnl IPv4 700, VXLAN, 200 bytes segmented in software.
+TNL_VXLAN_HDR([290], [1], [3315], [bec5])dnl
+TCP4_HDR([240], [1], [02b3], [500], [4cfa])HEX_ZEROS([200])
+dnl
+dnl IPv4 700, Geneve, 500 bytes left to HW.
+TNL_GENEVE_HDR([590], [0], [31ea], [5b35])dnl
+TCP4_HDR([540], [0], [0188], [0], [4cfa])HEX_ZEROS([500])
+dnl
+dnl IPv4 700, Geneve, 200 bytes segmented in software.
+TNL_GENEVE_HDR([290], [1], [3315], [5c61])dnl
+TCP4_HDR([240], [1], [02b3], [500], [4cfa])HEX_ZEROS([200])])
+
+m4_define([PARTIAL_TCP6_700], [dnl
+dnl IPv6 700, VXLAN, 500 bytes left to HW.
+TNL_VXLAN_HDR([610], [0], [31d6], [5ef6])dnl
+TCP6_HDR([520], [0], [ed35])HEX_ZEROS([500])
+dnl
+dnl IPv6 700, VXLAN, 200 bytes segmented in software.
+TNL_VXLAN_HDR([310], [1], [3301], [614e])dnl
+TCP6_HDR([220], [500], [ed35])HEX_ZEROS([200])
+dnl
+dnl IPv6 700, Geneve, 500 bytes left to HW.
+TNL_GENEVE_HDR([610], [0], [31d6], [fc91])dnl
+TCP6_HDR([520], [0], [ed35])HEX_ZEROS([500])
+dnl
+dnl IPv6 700, Geneve, 200 bytes segmented in software.
+TNL_GENEVE_HDR([310], [1], [3301], [fee9])dnl
+TCP6_HDR([220], [500], [ed35])HEX_ZEROS([200])])
+
+m4_define([PARTIAL_TCP4_1000], [dnl
+dnl IPv4 1000, VXLAN, left to HW as a whole.
+TNL_VXLAN_HDR([1090], [0], [2ff6], [bd99])dnl
+$(cat tcp4_1000)
+dnl
+dnl IPv4 1000, Geneve, left to HW as a whole.
+TNL_GENEVE_HDR([1090], [0], [2ff6], [5b35])dnl
+$(cat tcp4_1000)])
+
+m4_define([PARTIAL_TCP6_1000], [dnl
+dnl IPv6 1000, VXLAN, left to HW as a whole.
+TNL_VXLAN_HDR([1110], [0], [2fe2], [5ef6])dnl
+$(cat tcp6_1000)
+dnl
+dnl IPv6 1000, Geneve, left to HW as a whole.
+TNL_GENEVE_HDR([1110], [0], [2fe2], [fc91])dnl
+$(cat tcp6_1000)])
+
+m4_define([PARTIAL_TCP4_1200], [dnl
+dnl IPv4 1200, VXLAN, 1000 bytes left to HW.
+TNL_VXLAN_HDR([1090], [0], [2ff6], [bd99])dnl
+TCP4_HDR([1040], [0], [ff93], [0], [4b06])HEX_ZEROS([1000])
+dnl
+dnl IPv4 1200, VXLAN, 200 bytes segmented in software.
+TNL_VXLAN_HDR([290], [2], [3314], [bec5])dnl
+TCP4_HDR([240], [2], [02b2], [1000], [4b06])HEX_ZEROS([200])
+dnl
+dnl IPv4 1200, Geneve, 1000 bytes left to HW.
+TNL_GENEVE_HDR([1090], [0], [2ff6], [5b35])dnl
+TCP4_HDR([1040], [0], [ff93], [0], [4b06])HEX_ZEROS([1000])
+dnl
+dnl IPv4 1200, Geneve, 200 bytes segmented in software.
+TNL_GENEVE_HDR([290], [2], [3314], [5c61])dnl
+TCP4_HDR([240], [2], [02b2], [1000], [4b06])HEX_ZEROS([200])])
+
+m4_define([PARTIAL_TCP6_1200], [dnl
+dnl IPv6 1200, VXLAN, 1000 bytes left to HW.
+TNL_VXLAN_HDR([1110], [0], [2fe2], [5ef6])dnl
+TCP6_HDR([1020], [0], [eb41])HEX_ZEROS([1000])
+dnl
+dnl IPv6 1200, VXLAN, 200 bytes segmented in software.
+TNL_VXLAN_HDR([310], [2], [3300], [614e])dnl
+TCP6_HDR([220], [1000], [eb41])HEX_ZEROS([200])
+dnl
+dnl IPv6 1200, Geneve, 1000 bytes left to HW.
+TNL_GENEVE_HDR([1110], [0], [2fe2], [fc91])dnl
+TCP6_HDR([1020], [0], [eb41])HEX_ZEROS([1000])
+dnl
+dnl IPv6 1200, Geneve, 200 bytes segmented in software.
+TNL_GENEVE_HDR([310], [2], [3300], [fee9])dnl
+TCP6_HDR([220], [1000], [eb41])HEX_ZEROS([200])])
+
+dnl Send the packets to the tunnels only.
+AT_CHECK([ovs-ofctl add-flow int-br in_port=LOCAL,actions=output:t1,output:t2])
+SEND_TCP_PACKETS([700])
+SEND_TCP_PACKETS([1000])
+SEND_TCP_PACKETS([1200])
+
+AT_CHECK_UNQUOTED([ovs-pcap p1.pcap], [0], [dnl
+PARTIAL_TCP4_700
+PARTIAL_TCP6_700
+PARTIAL_TCP4_1000
+PARTIAL_TCP6_1000
+PARTIAL_TCP4_1200
+PARTIAL_TCP6_1200
+])
+
+dnl Send the packets also to p1 without encapsulation.  The plain packets are
+dnl then in the same batch as the tunnel ones, so they go through partial
+dnl segmentation too.  They are left to HW as a whole, without the padding.
+AT_CHECK([ovs-vsctl set Interface p1 options:tx_pcap=p1-batch.pcap])
+AT_CHECK([ovs-ofctl add-flow int-br \
+            in_port=LOCAL,actions=output:t1,output:t2,output:patch-br1])
+SEND_TCP_PACKETS([700])
+SEND_TCP_PACKETS([1200])
+
+AT_CHECK_UNQUOTED([ovs-pcap p1-batch.pcap], [0], [dnl
+PARTIAL_TCP4_700
+dnl IPv4 700, plain.
+$(cat tcp4_700)
+PARTIAL_TCP6_700
+dnl IPv6 700, plain.
+$(cat tcp6_700)
+PARTIAL_TCP4_1200
+dnl IPv4 1200, plain.
+$(cat tcp4_1200)
+PARTIAL_TCP6_1200
+dnl IPv6 1200, plain.
+$(cat tcp6_1200)
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
+AT_SETUP([dpif-netdev - tunnel push + truncate + l2 padding])
+dnl A packet truncated before encapsulation may still have part of its L2
+dnl padding.  This padding must not be encapsulated either.
+OVS_VSWITCHD_START([add-br br1 -- set bridge br1 datapath-type=dummy \
+                       other-config:hwaddr=aa:55:aa:55:00:03 \
+                    -- add-port br1 p1 -- set Interface p1 type=dummy \
+                       ofport_request=1])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy \
+                    -- add-port int-br t1 -- set Interface t1 type=vxlan \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       ofport_request=2], [0])
+TNL_UNDERLAY_SETUP
+AT_CHECK([ovs-vsctl set Interface p1 options:tx_pcap=p1.pcap])
+
+dnl Truncate into the packet (14) and into the padding (50).
+AT_CHECK([ovs-ofctl add-flow int-br "in_port=LOCAL,actions=dnl
+output(port=t1,max_len=14),output(port=t1,max_len=50)"])
+
+dnl IPv4/UDP packet with 2 bytes of payload (44 bytes).
+COMPOSE_PACKET([udp4], [UDP4_FLOW], [2])
+
+dnl Send the packet with 16 bytes of non-zero L2 padding.
+AT_CHECK([ovs-appctl netdev-dummy/receive int-br "$(cat udp4)HEX_PAD([16])"])
+
+AT_CHECK_UNQUOTED([ovs-pcap p1.pcap], [0], [dnl
+dnl Truncated to 14 bytes: only the Ethernet header.
+TNL_VXLAN_HDR([50], [0], [3406], [0000])dnl
+PACKET_HEAD([udp4], [14])
+dnl
+dnl Truncated to 50 bytes: the whole packet without the padding.
+TNL_VXLAN_HDR([80], [0], [33e8], [0000])dnl
+$(cat udp4)
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([dpif-netdev - tso + check_pkt_len])
 AT_KEYWORDS([userspace offload])
 OVS_VSWITCHD_START(
