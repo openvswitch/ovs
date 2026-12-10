@@ -946,6 +946,7 @@ dp_packet_batch_init_packet(struct dp_packet_batch *batch, struct dp_packet *p)
     dp_packet_batch_init(batch);
     batch->count = 1;
     batch->packets[0] = p;
+    batch->trunc = dp_packet_get_cutlen(p) != UINT32_MAX;
 }
 
 static inline bool
