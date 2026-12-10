@@ -804,8 +804,9 @@ odp_execute_check_pkt_len(void *dp, struct dp_packet *packet, bool steal,
 
     const struct nlattr *a;
     struct dp_packet_batch pb;
-    uint32_t size = dp_packet_get_send_len(packet)
-                    - dp_packet_l2_pad_size(packet);
+    /* Length to be sent, without the L2 padding. */
+    uint32_t size = MIN(dp_packet_size(packet) - dp_packet_l2_pad_size(packet),
+                        dp_packet_get_send_len(packet));
 
     if (dp_packet_get_tso_segsz(packet)) {
         const void *payload;
