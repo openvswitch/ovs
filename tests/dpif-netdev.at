@@ -2082,6 +2082,43 @@ AT_CHECK_UNQUOTED([ovs-pcap p2.pcap], [0], [dnl
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([dpif-netdev - tunnel push + truncate + l2 padding])
+dnl A packet truncated before encapsulation may still have part of its L2
+dnl padding.  This padding must not be encapsulated either.
+OVS_VSWITCHD_START([add-br br1 -- set bridge br1 datapath-type=dummy \
+                       other-config:hwaddr=aa:55:aa:55:00:03 \
+                    -- add-port br1 p1 -- set Interface p1 type=dummy \
+                       ofport_request=1])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy \
+                    -- add-port int-br t1 -- set Interface t1 type=vxlan \
+                       options:remote_ip=1.1.2.92 options:key=123 \
+                       ofport_request=2], [0])
+TNL_UNDERLAY_SETUP
+AT_CHECK([ovs-vsctl set Interface p1 options:tx_pcap=p1.pcap])
+
+dnl Truncate into the packet (14) and into the padding (50).
+AT_CHECK([ovs-ofctl add-flow int-br "in_port=LOCAL,actions=dnl
+output(port=t1,max_len=14),output(port=t1,max_len=50)"])
+
+dnl IPv4/UDP packet with 2 bytes of payload (44 bytes).
+COMPOSE_PACKET([udp4], [UDP4_FLOW], [2])
+
+dnl Send the packet with 16 bytes of non-zero L2 padding.
+AT_CHECK([ovs-appctl netdev-dummy/receive int-br "$(cat udp4)HEX_PAD([16])"])
+
+AT_CHECK_UNQUOTED([ovs-pcap p1.pcap], [0], [dnl
+dnl Truncated to 14 bytes: only the Ethernet header.
+TNL_VXLAN_HDR([50], [0], [3406], [0000])dnl
+PACKET_HEAD([udp4], [14])
+dnl
+dnl Truncated to 50 bytes: the whole packet without the padding.
+TNL_VXLAN_HDR([80], [0], [33e8], [0000])dnl
+$(cat udp4)
+])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([userspace offload - tso + check_pkt_len])
 OVS_VSWITCHD_START(
   [set Open_vSwitch . other_config:userspace-tso-enable=true])
