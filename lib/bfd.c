@@ -152,6 +152,7 @@ BUILD_ASSERT_DECL(BFD_PACKET_LEN == sizeof(struct msg));
 
 #define BFD_DEFAULT_SRC_IP 0xA9FE0101 /* 169.254.1.1 */
 #define BFD_DEFAULT_DST_IP 0xA9FE0100 /* 169.254.1.0 */
+#define IPV4_LINK_LOCAL_NET 0xA9FE0000 /* 169.254.0.0/16 */
 
 struct bfd {
     struct hmap_node node;        /* In 'all_bfds'. */
@@ -675,26 +676,34 @@ bfd_should_process_flow(const struct bfd *bfd_, const struct flow *flow,
 
     if (flow->dl_type == htons(ETH_TYPE_IP)) {
         memset(&wc->masks.nw_proto, 0xff, sizeof wc->masks.nw_proto);
-        if (flow->nw_proto == IPPROTO_UDP
-            && !(flow->nw_frag & FLOW_NW_FRAG_LATER)
-            && tp_dst_equals(flow, BFD_DEST_PORT, wc)
-            && (bfd->ip_src == htonl(BFD_DEFAULT_SRC_IP)
-                || bfd->ip_src == flow->nw_dst)) {
-
-            if (bfd->ip_src == flow->nw_dst) {
-                memset(&wc->masks.nw_dst, 0xffffffff, sizeof wc->masks.nw_dst);
-            }
-
-            bool check_tnl_key;
-
-            atomic_read_relaxed(&bfd->check_tnl_key, &check_tnl_key);
-            if (check_tnl_key) {
-                memset(&wc->masks.tunnel.tun_id, 0xff,
-                       sizeof wc->masks.tunnel.tun_id);
-                return flow->tunnel.tun_id == htonll(0);
-            }
-            return true;
+        if (flow->nw_proto != IPPROTO_UDP
+            || flow->nw_frag & FLOW_NW_FRAG_LATER) {
+            return false;
         }
+
+        if (!tp_dst_equals(flow, BFD_DEST_PORT, wc)) {
+            return false;
+        }
+
+        bool check_tnl_key;
+
+        atomic_read_relaxed(&bfd->check_tnl_key, &check_tnl_key);
+        if (check_tnl_key) {
+            WC_MASK_FIELD(wc, tunnel.tun_id);
+            if (flow->tunnel.tun_id != htonll(0)) {
+                return false;
+            }
+        }
+
+        if (bfd->ip_src == htonl(BFD_DEFAULT_SRC_IP)) {
+            ovs_be32 mask = htonl(0xffff0000);
+
+            WC_MASK_FIELD_MASK(wc, nw_dst, mask);
+            return (flow->nw_dst & mask) == htonl(IPV4_LINK_LOCAL_NET);
+        }
+
+        WC_MASK_FIELD(wc, nw_dst);
+        return bfd->ip_src == flow->nw_dst;
     }
     return false;
 }
