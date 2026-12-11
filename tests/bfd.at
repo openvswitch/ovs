@@ -239,7 +239,9 @@ OVS_VSWITCHD_START([add-port br0 p1 -- set Interface p1 type=gre \
 # by default check_tnl_key is false. so we should process a bfd packet with tun_id=1.
 AT_CHECK([ovs-appctl ofproto/trace --l7-len 0 ovs-dummy 'tunnel(tun_id=0x1,src=2.2.2.2,dst=2.2.2.1,tos=0x0,ttl=64,tp_src=0,tp_dst=0,flags(key)),in_port(1),skb_mark(0/0),eth(src=00:11:22:33:44:55,dst=00:23:20:00:00:01),eth_type(0x0800),ipv4(src=169.254.1.0/0.0.0.0,dst=169.254.1.1/0.0.0.0,proto=17/0xff,tos=0/0,ttl=255/0,frag=no),udp(src=49152/0,dst=3784/0xffff)' -generate], [0], [stdout])
 # check that the packet should be handled as BFD packet.
-AT_CHECK([tail -2 stdout], [0], [dnl
+AT_CHECK([tail -4 stdout], [0], [dnl
+Megaflow: recirc_id=0,eth,udp,tun_id=0x1,tun_src=2.2.2.2,tun_dst=2.2.2.1,tun_tos=0,tun_flags=+key,in_port=1,nw_dst=169.254.0.0/16,nw_frag=no,tp_dst=3784
+Datapath actions: drop
 This flow is handled by the userspace slow path because it:
   - Consists of BFD packets.
 ], [])
@@ -248,7 +250,9 @@ This flow is handled by the userspace slow path because it:
 AT_CHECK([ovs-vsctl set interface p1 bfd:check_tnl_key=true])
 AT_CHECK([ovs-appctl ofproto/trace ovs-dummy 'tunnel(tun_id=0x1,src=2.2.2.2,dst=2.2.2.1,tos=0x0,ttl=64,tp_src=0,tp_dst=0,flags(key)),in_port(1),skb_mark(0/0),eth(src=00:11:22:33:44:55,dst=00:23:20:00:00:01),eth_type(0x0800),ipv4(src=169.254.1.0/0.0.0.0,dst=169.254.1.1/0.0.0.0,proto=17/0xff,tos=0/0,ttl=255/0,frag=no),udp(src=49152/0,dst=3784/0xffff)' -generate], [0], [stdout])
 # check that the packet should be handled as normal packet.
-AT_CHECK([tail -1 stdout], [0],[dnl
+AT_CHECK([tail -3 stdout], [0],[dnl
+Final flow: unchanged
+Megaflow: recirc_id=0,eth,udp,tun_id=0x1,tun_src=2.2.2.2,tun_dst=2.2.2.1,tun_tos=0,tun_flags=+key,in_port=1,dl_src=00:11:22:33:44:55,dl_dst=00:23:20:00:00:01,nw_frag=no
 Datapath actions: 100
 ], [])
 
@@ -256,7 +260,9 @@ Datapath actions: 100
 AT_CHECK([ovs-vsctl set interface p1 options:key=0])
 AT_CHECK([ovs-appctl ofproto/trace --l7-len 0 ovs-dummy 'tunnel(tun_id=0x0,src=2.2.2.2,dst=2.2.2.1,tos=0x0,ttl=64,tp_src=0,tp_dst=0,flags(key)),in_port(1),skb_mark(0/0),eth(src=00:11:22:33:44:55,dst=00:23:20:00:00:01),eth_type(0x0800),ipv4(src=169.254.1.0/0.0.0.0,dst=169.254.1.1/0.0.0.0,proto=17/0xff,tos=0/0,ttl=255/0,frag=no),udp(src=49152/0,dst=3784/0xffff)' -generate], [0], [stdout])
 # check that the packet should be handled as BFD packet.
-AT_CHECK([tail -2 stdout], [0], [dnl
+AT_CHECK([tail -4 stdout], [0], [dnl
+Megaflow: recirc_id=0,eth,udp,tun_id=0,tun_src=2.2.2.2,tun_dst=2.2.2.1,tun_tos=0,tun_flags=+key,in_port=1,nw_dst=169.254.0.0/16,nw_frag=no,tp_dst=3784
+Datapath actions: drop
 This flow is handled by the userspace slow path because it:
   - Consists of BFD packets.
 ], [])
