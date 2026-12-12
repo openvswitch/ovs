@@ -12639,6 +12639,61 @@ icmp6,vlan_tci=0x0000,dl_src=00:00:86:05:80:da,dl_dst=00:60:97:07:69:ea,ipv6_src
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([ofproto-dpif - Neighbor Discovery set-field with other options])
+dnl set_field finds the TLL option after options of other sizes, and doesn't
+dnl change options that are not in the packet.
+OVS_VSWITCHD_START
+add_of_ports --pcap br0 1 2 3
+
+AT_DATA([flows.txt], [dnl
+in_port=1,icmp6,icmp_type=136,actions=set_field:aa:bb:cc:dd:ee:ff->nd_tll,3
+in_port=2,icmp6,icmp_type=136,actions=set_field:0x20000000->nd_reserved,3
+])
+AT_CHECK([ovs-ofctl add-flows br0 flows.txt])
+
+dnl ND_NA([PLEN], [CSUM], [FLAGS], [OPTIONS])
+m4_define([ND_NA], [m4_join([],
+  [0060970769ea0000860580da86dd],
+  [60000000], m4_eval([$1], 16, 4), [3aff],
+  [fe800000000000000000000000000001], [fe800000000000000000000000000002],
+  [8800], [$2], [$3], [fe800000000000000000000000000001], [$4])])
+
+dnl ND_OPTS([TLL])
+m4_define([ND_OPTS], [m4_join([],
+  [05010000000005dc],
+  [0e0300000000000000000000000000000000000000000000],
+  [0201$1])])
+
+dnl Ether(src="00:00:86:05:80:da", dst="00:60:97:07:69:ea")/
+dnl IPv6(src="fe80::1", dst="fe80::2", hlim=255)/
+dnl ICMPv6ND_NA(R=0, S=1, O=1, tgt="fe80::1")/ICMPv6NDOptMTU(mtu=1500)/
+dnl ICMPv6NDOptUnknown(type=14, len=3, data=bytes(22))/
+dnl ICMPv6NDOptDstLLAddr(lladdr="00:00:00:00:00:01")
+m4_define([NA_OPTS],
+          [ND_NA([64], [011c], [60000000], ND_OPTS([000000000001]))])
+
+dnl The same with lladdr="aa:bb:cc:dd:ee:ff".
+m4_define([NA_OPTS_SET],
+          [ND_NA([64], [9a83], [60000000], ND_OPTS([aabbccddeeff]))])
+
+dnl Ether(src="00:00:86:05:80:da", dst="00:60:97:07:69:ea")/
+dnl IPv6(src="fe80::1", dst="fe80::2", hlim=255)/
+dnl ICMPv6ND_NA(R=0, S=1, O=1, tgt="fe80::1")
+m4_define([NA], [ND_NA([24], [1c26], [60000000], [])])
+
+dnl The same with S=0.
+m4_define([NA_SET], [ND_NA([24], [5c26], [20000000], [])])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 NA_OPTS])
+AT_CHECK([ovs-appctl netdev-dummy/receive p2 NA])
+
+OVS_WAIT_UNTIL_EQUAL([ovs-pcap p3-tx.pcap], [dnl
+NA_OPTS_SET
+NA_SET])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 # Tests the exact match of CFI bit in installed datapath flows matching VLAN.
 AT_SETUP([ofproto-dpif - vlan matching])
 OVS_VSWITCHD_START(
