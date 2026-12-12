@@ -3741,6 +3741,26 @@ AT_CHECK([ovs-appctl dpctl/dump-conntrack | grep "10\.1\.1\.1,"], [1])
 OVS_TRAFFIC_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([conntrack - ct flush of untracked icmp types])
+dnl ICMP types that are never tracked are not valid in a flush.
+CHECK_CONNTRACK()
+OVS_TRAFFIC_VSWITCHD_START()
+
+m4_define([FLUSH_ERR], [dnl
+ovs-vswitchd: failed to flush conntrack (Invalid argument)
+ovs-appctl: ovs-vswitchd: server returned an error
+])
+
+AT_CHECK([ovs-appctl dpctl/flush-conntrack zone=5 \
+            'ct_ipv6_src=2001:db8::1,ct_ipv6_dst=2001:db8::2,ct_nw_proto=58,icmp_type=1'],
+         [2], [], [FLUSH_ERR])
+AT_CHECK([ovs-appctl dpctl/flush-conntrack zone=5 \
+            'ct_nw_src=10.0.0.1,ct_nw_dst=10.0.0.2,ct_nw_proto=1,icmp_type=3'],
+         [2], [], [FLUSH_ERR])
+
+OVS_TRAFFIC_VSWITCHD_STOP
+AT_CLEANUP
+
 AT_SETUP([conntrack - IPv4 ping])
 CHECK_CONNTRACK()
 OVS_TRAFFIC_VSWITCHD_START()
