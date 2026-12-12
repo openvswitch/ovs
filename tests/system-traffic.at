@@ -6344,6 +6344,89 @@ NXST_FLOW reply:
 OVS_TRAFFIC_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([conntrack - ICMP over the wrong address family])
+dnl ICMPv6 over IPv4 and ICMP over IPv6 are invalid, with or without an L4
+dnl header.
+CHECK_CONNTRACK()
+OVS_TRAFFIC_VSWITCHD_START()
+
+ADD_NAMESPACES(at_ns0, at_ns1)
+
+ADD_VETH(p0, at_ns0, br0, "10.1.1.1/24")
+ADD_VETH(p1, at_ns1, br0, "10.1.1.2/24")
+
+AT_DATA([flows.txt], [dnl
+table=0,priority=10,ip,nw_proto=58,action=ct(zone=5,table=1)
+table=0,priority=10,ipv6,nw_proto=1,action=ct(zone=5,table=1)
+table=0,priority=0,action=drop
+table=1,priority=10,ct_state=+trk+inv,action=drop
+table=1,priority=10,ip,ct_state=+trk+new,action=ct(zone=5,commit)
+table=1,priority=10,ipv6,ct_state=+trk+new,action=ct(zone=5,commit)
+])
+
+AT_CHECK([ovs-ofctl --bundle add-flows br0 flows.txt])
+
+dnl Packets without an L4 header are padded with bytes that look like an
+dnl echo request.
+m4_define([IP_ICMP6_PADDED], m4_join([],
+dnl Ether(src="50:54:00:00:00:09", dst="50:54:00:00:00:0a")/
+[50540000000a5054000000090800],
+dnl IP(src="10.0.0.1", dst="10.0.0.2", id=0, proto=58, len=20)/
+[4500001400000000403a66ae0a0000010a000002],
+dnl Raw(b"\x80" + bytes(25))
+[8000000000000000000000000000000000000000000000000000]))
+
+m4_define([IP6_ICMP_PADDED], m4_join([],
+dnl Ether(src="50:54:00:00:00:09", dst="50:54:00:00:00:0a")/
+[50540000000a50540000000986dd],
+dnl IPv6(src="2001:db8::1", dst="2001:db8::2", nh=1, plen=0)/
+[6000000000000140],
+[20010db8000000000000000000000001],
+[20010db8000000000000000000000002],
+dnl Raw(b"\x08" + bytes(5))
+[080000000000]))
+
+m4_define([IP_ICMP6_PKT], m4_join([],
+dnl Ether(src="50:54:00:00:00:09", dst="50:54:00:00:00:0a")/
+[50540000000a5054000000090800],
+dnl IP(src="10.0.0.1", dst="10.0.0.2", id=0, proto=58)/
+[4500001c00000000403a66a60a0000010a000002],
+dnl Raw(b"\x80" + bytes(7))
+[8000000000000000]))
+
+m4_define([IP6_ICMP_PKT], m4_join([],
+dnl Ether(src="50:54:00:00:00:09", dst="50:54:00:00:00:0a")/
+[50540000000a50540000000986dd],
+dnl IPv6(src="2001:db8::1", dst="2001:db8::2", nh=1)/
+[6000000000080140],
+[20010db8000000000000000000000001],
+[20010db8000000000000000000000002],
+dnl Raw(b"\x08" + bytes(7))
+[0800000000000000]))
+
+AT_CHECK([ovs-ofctl -O OpenFlow13 packet-out br0 \
+            "in_port=1 packet=IP_ICMP6_PADDED actions=resubmit(,0)"])
+AT_CHECK([ovs-ofctl -O OpenFlow13 packet-out br0 \
+            "in_port=1 packet=IP6_ICMP_PADDED actions=resubmit(,0)"])
+AT_CHECK([ovs-ofctl -O OpenFlow13 packet-out br0 \
+            "in_port=1 packet=IP_ICMP6_PKT actions=resubmit(,0)"])
+AT_CHECK([ovs-ofctl -O OpenFlow13 packet-out br0 \
+            "in_port=1 packet=IP6_ICMP_PKT actions=resubmit(,0)"])
+
+AT_CHECK([ovs-appctl revalidator/purge])
+dnl The kernel counts the bytes without the padding.
+AT_CHECK([ovs-ofctl dump-flows br0 table=1 | ofctl_strip | sort \
+            | sed 's/n_bytes=[[0-9]]*, //'], [0], [dnl
+ table=1, n_packets=4, priority=10,ct_state=+inv+trk actions=drop
+ table=1, priority=10,ct_state=+new+trk,ip actions=ct(commit,zone=5)
+ table=1, priority=10,ct_state=+new+trk,ipv6 actions=ct(commit,zone=5)
+NXST_FLOW reply:
+])
+AT_CHECK([ovs-appctl dpctl/dump-conntrack zone=5])
+
+OVS_TRAFFIC_VSWITCHD_STOP
+AT_CLEANUP
+
 dnl Check kernel datapath to make sure conntrack fills in L3 and L4
 dnl protocol information
 AT_SETUP([conntrack - fragment reassembly with L3 L4 protocol information])

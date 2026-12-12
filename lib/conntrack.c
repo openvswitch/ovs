@@ -2219,6 +2219,10 @@ extract_l4(struct conn_key *key, const void *data, size_t size, bool *related,
         return (!related || check_l4_icmp6(key, data, size, l3,
                 validate_checksum))
                && extract_l4_icmp6(key, data, size, related);
+    } else if (key->nw_proto == IPPROTO_ICMP
+               || key->nw_proto == IPPROTO_ICMPV6) {
+        /* ICMP over IPv6 and ICMPv6 over IPv4 are not valid. */
+        return false;
     }
 
     /* For all other protocols we do not have L4 keys, so keep them zero. */
