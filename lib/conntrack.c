@@ -2087,6 +2087,26 @@ reverse_icmp6_type(uint8_t type)
     }
 }
 
+/* Returns true if the ICMP or ICMPv6 'type' has a reverse type. */
+static bool
+icmp_type_has_reverse(uint8_t ip_proto, uint8_t type)
+{
+    if (ip_proto == IPPROTO_ICMP) {
+        switch (type) {
+        case ICMP4_ECHO_REQUEST:
+        case ICMP4_ECHO_REPLY:
+        case ICMP4_TIMESTAMP:
+        case ICMP4_TIMESTAMPREPLY:
+        case ICMP4_INFOREQUEST:
+        case ICMP4_INFOREPLY:
+            return true;
+        default:
+            return false;
+        }
+    }
+    return type == ICMP6_ECHO_REQUEST || type == ICMP6_ECHO_REPLY;
+}
+
 /* If 'related' is not NULL and the function is processing an ICMP
  * error packet, extract the l3 and l4 fields from the nested header
  * instead and set *related to true.  If 'related' is NULL we're
@@ -2774,7 +2794,8 @@ conn_key_to_tuple(const struct conn_key *key, struct ct_dpif_tuple *tuple)
     }
 }
 
-static void
+/* Returns false if 'tuple' is not valid. */
+static bool
 tuple_to_conn_key(const struct ct_dpif_tuple *tuple, uint16_t zone,
                   struct conn_key *key)
 {
@@ -2790,6 +2811,9 @@ tuple_to_conn_key(const struct ct_dpif_tuple *tuple, uint16_t zone,
                                      key->dl_type);
 
     if (tuple->ip_proto == IPPROTO_ICMP || tuple->ip_proto == IPPROTO_ICMPV6) {
+        if (!icmp_type_has_reverse(tuple->ip_proto, tuple->icmp_type)) {
+            return false;
+        }
         key->src.icmp_id = tuple->icmp_id;
         key->src.icmp_type = tuple->icmp_type;
         key->src.icmp_code = tuple->icmp_code;
@@ -2803,6 +2827,7 @@ tuple_to_conn_key(const struct ct_dpif_tuple *tuple, uint16_t zone,
         key->dst.port = tuple->dst_port;
     }
     key->zone = zone;
+    return true;
 }
 
 static void
@@ -3011,7 +3036,9 @@ conntrack_flush_tuple(struct conntrack *ct, const struct ct_dpif_tuple *tuple,
     int error = 0;
 
     memset(&key, 0, sizeof(key));
-    tuple_to_conn_key(tuple, zone, &key);
+    if (!tuple_to_conn_key(tuple, zone, &key)) {
+        return EINVAL;
+    }
     conn_lookup(ct, &key, time_msec(), &conn, NULL);
 
     if (conn) {
