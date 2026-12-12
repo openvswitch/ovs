@@ -6289,6 +6289,61 @@ sctp,orig=(src=10.1.1.1,dst=10.1.1.2,sport=<cleared>,dport=<cleared>),reply=(src
 OVS_TRAFFIC_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([conntrack - SCTP truncated chunk header])
+dnl SCTP packets without a whole chunk header are invalid.
+CHECK_CONNTRACK()
+CHECK_CONNTRACK_SCTP()
+OVS_TRAFFIC_VSWITCHD_START()
+
+ADD_NAMESPACES(at_ns0, at_ns1)
+
+ADD_VETH(p0, at_ns0, br0, "10.1.1.1/24")
+ADD_VETH(p1, at_ns1, br0, "10.1.1.2/24")
+
+AT_DATA([flows.txt], [dnl
+table=0,priority=10,sctp,action=ct(zone=5,table=1)
+table=0,priority=0,action=drop
+table=1,priority=10,ct_state=+trk+inv,action=drop
+table=1,priority=10,ct_state=+trk+new,action=drop
+])
+
+AT_CHECK([ovs-ofctl --bundle add-flows br0 flows.txt])
+
+dnl SCTP_PKT([TOT_LEN], [IP_CSUM], [SCTP_CSUM], [CHUNKS])
+m4_define([SCTP_PKT], [m4_join([],
+  [50540000000a5054000000090800],
+  [4500], m4_eval([$1], 16, 4), [000000004084], [$2], [0a0101010a010102],
+  [0001000200000000], [$3], [$4])])
+
+dnl Ether(src="50:54:00:00:00:09", dst="50:54:00:00:00:0a")/
+dnl IP(src="10.1.1.1", dst="10.1.1.2", id=0)/SCTP(sport=1, dport=2)
+m4_define([NO_CHUNK], [SCTP_PKT([32], [6456], [fd988051], [])])
+
+dnl The same with Raw(b"\x01"), one byte of a chunk header.
+m4_define([PARTIAL_CHUNK], [SCTP_PKT([33], [6455], [6c7301ec], [01])])
+
+dnl The same with SCTPChunkInit(init_tag=0x11223344, a_rwnd=65535,
+dnl                             n_out_streams=1, n_in_streams=1, init_tsn=1).
+m4_define([INIT_CHUNK], [SCTP_PKT([52], [6442], [f29f4042],
+                                  [01000014112233440000ffff0001000100000001])])
+
+AT_CHECK([ovs-ofctl -O OpenFlow13 packet-out br0 \
+            "in_port=1 packet=NO_CHUNK actions=resubmit(,0)"])
+AT_CHECK([ovs-ofctl -O OpenFlow13 packet-out br0 \
+            "in_port=1 packet=PARTIAL_CHUNK actions=resubmit(,0)"])
+AT_CHECK([ovs-ofctl -O OpenFlow13 packet-out br0 \
+            "in_port=1 packet=INIT_CHUNK actions=resubmit(,0)"])
+
+AT_CHECK([ovs-appctl revalidator/purge])
+AT_CHECK([ovs-ofctl dump-flows br0 table=1 | ofctl_strip | sort], [0], [dnl
+ table=1, n_packets=1, n_bytes=66, priority=10,ct_state=+new+trk actions=drop
+ table=1, n_packets=2, n_bytes=93, priority=10,ct_state=+inv+trk actions=drop
+NXST_FLOW reply:
+])
+
+OVS_TRAFFIC_VSWITCHD_STOP
+AT_CLEANUP
+
 dnl Check kernel datapath to make sure conntrack fills in L3 and L4
 dnl protocol information
 AT_SETUP([conntrack - fragment reassembly with L3 L4 protocol information])
