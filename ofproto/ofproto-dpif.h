@@ -257,7 +257,8 @@ struct dpif_backer {
     bool recv_set_enable; /* Enables or disables receiving packets. */
 
     /* Meter. */
-    struct id_pool *meter_ids;     /* Datapath meter allocation. */
+    struct id_pool *meter_ids OVS_GUARDED; /* Datapath meter allocation.
+                                            * Guarded by 'meter_ids_mutex'. */
 
     /* Connection tracking. */
     struct id_pool *tp_ids;             /* Datapath timeout policy id
