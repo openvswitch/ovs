@@ -310,6 +310,7 @@ Linda Wang                         linda.wang@jaguarmicro.com
 Lior Neudorfer                     lior@guardicore.com
 Liu Chang                          txfh2007@aliyun.com
 Liu Yulong                         liuyulong.xa@gmail.com
+Loke Berne                         loke@tehhobbit.net
 Lorand Jakab                       lojakab@cisco.com
 Lorenzo Bianconi                   lorenzo.bianconi@redhat.com
 Lubomir Rintel                     lkundrak@v3.sk
