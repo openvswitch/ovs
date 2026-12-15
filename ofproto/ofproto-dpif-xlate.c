@@ -7040,6 +7040,7 @@ rewrite_flow_push_nsh(struct xlate_ctx *ctx,
     }
 
     /* Determine the Next Protocol field for NSH header. */
+    WC_MASK_FIELD(wc, packet_type);
     switch (ntohl(packet_type)) {
         case PT_ETH:
             np = NSH_P_ETHERNET;
@@ -7063,8 +7064,6 @@ rewrite_flow_push_nsh(struct xlate_ctx *ctx,
             ofpbuf_delete(buf);
             return NULL;
     }
-    /* Note that we have matched on packet_type! */
-    wc->masks.packet_type = OVS_BE32_MAX;
 
     /* Reset all current flow packet headers. */
     memset(&flow->dl_dst, 0,
@@ -7168,6 +7167,7 @@ xlate_generic_decap_action(struct xlate_ctx *ctx,
             /* The pop_nsh action is generated at the commit executed as
              * part of freezing the ctx for recirculation. Here we just set
              * the new packet type based on the NSH next protocol field. */
+            WC_MASK_FIELD(ctx->wc, nsh.np);
             switch (flow->nsh.np) {
             case NSH_P_ETHERNET:
                 flow->packet_type = htonl(PT_ETH);
@@ -7190,7 +7190,6 @@ xlate_generic_decap_action(struct xlate_ctx *ctx,
                 return false;
                 break;
             }
-            ctx->wc->masks.nsh.np = UINT8_MAX;
             ctx->pending_decap = true;
             /* Trigger recirculation. */
             return true;
