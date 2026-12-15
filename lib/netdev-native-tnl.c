@@ -96,6 +96,7 @@ ip_extract_tnl_md(struct dp_packet *packet, struct flow_tnl *tnl,
     void *nh;
     struct ip_header *ip;
     struct ovs_16aligned_ip6_hdr *ip6;
+    ovs_be16 dl_type;
     void *l4;
     int l3_size;
 
@@ -113,9 +114,24 @@ ip_extract_tnl_md(struct dp_packet *packet, struct flow_tnl *tnl,
     l3_size = dp_packet_size(packet) -
               ((char *)nh - (char *)dp_packet_data(packet));
 
-    if (IP_VER(ip->ip_ihl_ver) == 4) {
+    /* The parser checked the header lengths for the IP type given by the
+     * EtherType, so use it as well. */
+    if (dp_packet_is_eth(packet)) {
+        dl_type = get_unaligned_be16(
+                    dp_packet_at_assert(packet, packet->l3_ofs - 2, 2));
+    } else {
+        dl_type = pt_ns_type_be(packet->packet_type);
+    }
+
+    if (dl_type == htons(ETH_TYPE_IP)) {
         bool bad_csum = dp_packet_ip_checksum_bad(packet);
         ovs_be32 ip_src, ip_dst;
+
+        if (IP_VER(ip->ip_ihl_ver) != 4) {
+            VLOG_WARN_RL(&err_rl, "ipv4 packet has invalid version (%d)",
+                         IP_VER(ip->ip_ihl_ver));
+            return NULL;
+        }
 
         /* A packet coming from a network device might have the
          * csum already checked. In this case, skip the check. */
@@ -156,17 +172,24 @@ ip_extract_tnl_md(struct dp_packet *packet, struct flow_tnl *tnl,
         if (ip->ip_frag_off & htons(IP_DF)) {
             tnl->flags |= FLOW_TNL_F_DONT_FRAGMENT;
         }
-    } else if (IP_VER(ip->ip_ihl_ver) == 6) {
-        ovs_be32 tc_flow = get_16aligned_be32(&ip6->ip6_flow);
+    } else if (dl_type == htons(ETH_TYPE_IPV6)) {
+        ovs_be32 tc_flow;
 
+        if (IP_VER(ip->ip_ihl_ver) != 6) {
+            VLOG_WARN_RL(&err_rl, "ipv6 packet has invalid version (%d)",
+                         IP_VER(ip->ip_ihl_ver));
+            return NULL;
+        }
+
+        tc_flow = get_16aligned_be32(&ip6->ip6_flow);
         memcpy(tnl->ipv6_src.s6_addr, ip6->ip6_src.be16, sizeof ip6->ip6_src);
         memcpy(tnl->ipv6_dst.s6_addr, ip6->ip6_dst.be16, sizeof ip6->ip6_dst);
 
         tnl->ip_tos = ntohl(tc_flow) >> 20;
         tnl->ip_ttl = ip6->ip6_hlim;
     } else {
-        VLOG_WARN_RL(&err_rl, "ipv4 packet has invalid version (%d)",
-                     IP_VER(ip->ip_ihl_ver));
+        VLOG_WARN_RL(&err_rl, "packet has unsupported EtherType 0x%04"PRIx16,
+                     ntohs(dl_type));
         return NULL;
     }
 
@@ -1077,6 +1100,7 @@ netdev_srv6_pop_header(struct dp_packet *packet)
     const struct ip6_rt_hdr *rt_hdr;
     uint8_t nw_proto = nh->ip6_nxt;
     const void *data = nh + 1;
+    ovs_be32 packet_type;
     uint8_t nw_frag = 0;
     unsigned int hlen;
     size_t size;
@@ -1107,9 +1131,9 @@ netdev_srv6_pop_header(struct dp_packet *packet)
     }
 
     if (rt_hdr->nexthdr == IPPROTO_IPIP) {
-        packet->packet_type = htonl(PT_IPV4);
+        packet_type = htonl(PT_IPV4);
     } else if (rt_hdr->nexthdr == IPPROTO_IPV6) {
-        packet->packet_type = htonl(PT_IPV6);
+        packet_type = htonl(PT_IPV6);
     } else {
         goto err;
     }
@@ -1119,6 +1143,7 @@ netdev_srv6_pop_header(struct dp_packet *packet)
         goto err;
     }
 
+    packet->packet_type = packet_type;
     tnl_ol_pop(packet, hlen);
 
     return packet;
