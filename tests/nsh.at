@@ -86,6 +86,58 @@ Datapath actions: set(nsh(flags=2,ttl=63,mdtype=1,np=3,spi=0x123456,si=254,c1=0x
 OVS_VSWITCHD_STOP
 AT_CLEANUP
 
+AT_SETUP([nsh - decap with unsupported next protocol])
+dnl decap() drops NSH packets with an unsupported next protocol.  The drop
+dnl megaflow must match on the next protocol, otherwise it also drops the
+dnl packets with a supported one.
+OVS_VSWITCHD_START
+add_of_ports --pcap br0 1 2
+
+AT_CHECK([ovs-ofctl -Oopenflow13 add-flow br0 \
+            "in_port=1,dl_type=0x894f,actions=decap(),decap(),2"])
+
+m4_define([NSH_FLOW], [m4_join([,],
+  [eth_src=00:00:00:00:00:01,eth_dst=00:00:00:00:00:02,dl_type=0x894f],
+  [nsh_mdtype=1,nsh_np=$1,nsh_spi=0x1,nsh_si=255,nsh_ttl=63])])
+
+dnl NSH headers with the next protocol 5 (unsupported) and 3 (Ethernet).
+AT_CHECK([ovs-ofctl compose-packet --bare 'NSH_FLOW([5])'], [0], [stdout])
+AT_CHECK([mv stdout nsh5])
+AT_CHECK([ovs-ofctl compose-packet --bare 'NSH_FLOW([3])'], [0], [stdout])
+AT_CHECK([mv stdout nsh3])
+
+dnl The inner Ethernet packet.
+AT_CHECK([ovs-ofctl compose-packet --bare \
+            'udp,eth_src=00:00:00:00:00:03,eth_dst=00:00:00:00:00:04'],
+         [0], [stdout])
+AT_CHECK([mv stdout inner])
+
+dnl The megaflows match on the next protocol.
+AT_CHECK([ovs-appctl ofproto/trace br0 in_port=p1 $(cat nsh5 inner)],
+         [0], [stdout])
+AT_CHECK([tail -3 stdout], [0], [dnl
+Megaflow: recirc_id=0,eth,in_port=1,dl_type=0x894f,nsh_np=5
+Datapath actions: drop
+Translation failed (Unsupported packet type), packet is dropped.
+])
+
+AT_CHECK([ovs-appctl ofproto/trace br0 in_port=p1 $(cat nsh3 inner)],
+         [0], [stdout])
+AT_CHECK([tail -2 stdout], [0], [dnl
+Megaflow: recirc_id=0,eth,in_port=1,dl_type=0x894f,nsh_np=3
+Datapath actions: pop_eth,pop_nsh(),recirc(0x1)
+])
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 $(cat nsh5 inner)])
+AT_CHECK([ovs-appctl netdev-dummy/receive p1 $(cat nsh3 inner)])
+
+dnl Only the inner packet of the second one is sent.
+WAIT_FOR_COVERAGE([drop_action_unsupported_packet_type], [1])
+OVS_WAIT_UNTIL_EQUAL([ovs-pcap p2-tx.pcap], [$(cat inner)])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
+
 
 ### -----------------------------------------------------------------
 ###   NSH MD1 on Ethernet encapsulation over veth link
