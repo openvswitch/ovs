@@ -38,6 +38,7 @@ Adrian Guzowski                    adrian.guzowski@exatel.pl
 Adrian Moreno                      amorenoz@redhat.com
 Aidan Shribman                     aidan.shribman@gmail.com
 Alan Pevec                         alan.pevec@redhat.com
+Alejandro Pacheco                  alepacheco99@gmail.com
 Aleksandr Smirnov                  alekssmirnov@k2.cloud
 Ales Musil                         amusil@redhat.com
 Alessandro Pilotti                 apilotti@cloudbasesolutions.com
