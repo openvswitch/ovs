@@ -972,3 +972,55 @@ AT_CHECK([grep -q "GENEVE_ACT" stdout])
 
 OVS_VSWITCHD_STOP
 AT_CLEANUP
+
+AT_SETUP([tunnel_push_pop_ipv6 - decap of 802.3 frames with LLC and SNAP headers])
+dnl The UDP checksum of a VXLAN packet over IPv6 is checked with the IPv6
+dnl pseudo-header, even if the L2 header is not Ethernet II.  A packet with
+dnl a wrong checksum is dropped.
+OVS_VSWITCHD_START(
+  [add-port br0 p0 -- set Interface p0 type=dummy ofport_request=1 \
+                         other-config:hwaddr=aa:55:aa:55:00:00])
+AT_CHECK([ovs-vsctl add-br int-br -- set bridge int-br datapath_type=dummy])
+AT_CHECK([ovs-vsctl add-port int-br t1 -- set Interface t1 type=vxlan \
+                       options:remote_ip=2001:cafe::92 options:key=123 \
+                       ofport_request=2 \
+                    -- add-port int-br p2 -- set Interface p2 type=dummy \
+                       options:tx_pcap=p2.pcap ofport_request=3])
+AT_CHECK([ovs-appctl netdev-dummy/ip6addr br0 2001:cafe::88/24], [0], [OK
+])
+AT_CHECK([ovs-ofctl add-flow br0 action=normal])
+AT_CHECK([ovs-ofctl add-flow int-br action=3])
+
+m4_define([INNER_PKT], m4_join([],
+dnl Ether(src="00:00:00:00:00:01", dst="00:00:00:00:00:02")/
+[0000000000020000000000010800],
+dnl IP(src="10.0.0.1", dst="10.0.0.2")/ICMP()
+[4500001c00010000400166de0a0000010a000002],
+[0800f7ff00000000]))
+
+dnl VXLAN_SNAP_PKT([UDP_CSUM]):
+dnl   Dot3(src="f8:bc:12:44:34:b6", dst="aa:55:aa:55:00:00")/
+dnl   LLC(dsap=0xaa, ssap=0xaa, ctrl=3)/SNAP(OUI=0, code=0x86dd)/
+dnl   IPv6(src="2001:cafe::92", dst="2001:cafe::88")/
+dnl   UDP(sport=12345, dport=4789, chksum=UDP_CSUM)/VXLAN(vni=123)/
+dnl   INNER_PKT
+m4_define([VXLAN_SNAP_PKT], [m4_join([],
+  [aa55aa550000f8bc124434b6006a],
+  [aaaa0300000086dd],
+  [60000000003a1140],
+  [2001cafe000000000000000000000092],
+  [2001cafe000000000000000000000088],
+  [303912b5003a$1],
+  [0c00000300007b00],
+  INNER_PKT)])
+
+dnl The correct checksum is 0x566c.
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 VXLAN_SNAP_PKT([1234])])
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 VXLAN_SNAP_PKT([566c])])
+
+dnl Only the second packet is decapsulated.
+WAIT_FOR_COVERAGE([native_tnl_l4csum_err], [1])
+OVS_WAIT_UNTIL_EQUAL([ovs-pcap p2.pcap], [INNER_PKT])
+
+OVS_VSWITCHD_STOP
+AT_CLEANUP
