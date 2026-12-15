@@ -415,3 +415,9 @@ m4_define([CHECK_COVERAGE],
   [AT_CHECK([ovs-appctl coverage/read-counter $1], [0], [$2
 ])
 ])
+
+# WAIT_FOR_COVERAGE(NAME, VALUE)
+#
+# Wait until the coverage counter NAME is equal to VALUE.
+m4_define([WAIT_FOR_COVERAGE],
+  [OVS_WAIT_UNTIL_EQUAL([ovs-appctl coverage/read-counter $1], [$2])])

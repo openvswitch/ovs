@@ -108,7 +108,7 @@ ip_extract_tnl_md(struct dp_packet *packet, struct flow_tnl *tnl,
         return NULL;
     }
 
-    *hlen = sizeof(struct eth_header);
+    *hlen = (char *) l4 - (char *) dp_packet_data(packet);
 
     l3_size = dp_packet_size(packet) -
               ((char *)nh - (char *)dp_packet_data(packet));
@@ -156,9 +156,6 @@ ip_extract_tnl_md(struct dp_packet *packet, struct flow_tnl *tnl,
         if (ip->ip_frag_off & htons(IP_DF)) {
             tnl->flags |= FLOW_TNL_F_DONT_FRAGMENT;
         }
-
-        *hlen += IP_HEADER_LEN;
-
     } else if (IP_VER(ip->ip_ihl_ver) == 6) {
         ovs_be32 tc_flow = get_16aligned_be32(&ip6->ip6_flow);
 
@@ -167,9 +164,6 @@ ip_extract_tnl_md(struct dp_packet *packet, struct flow_tnl *tnl,
 
         tnl->ip_tos = ntohl(tc_flow) >> 20;
         tnl->ip_ttl = ip6->ip6_hlim;
-
-        *hlen += packet->l4_ofs - packet->l3_ofs;
-
     } else {
         VLOG_WARN_RL(&err_rl, "ipv4 packet has invalid version (%d)",
                      IP_VER(ip->ip_ihl_ver));
