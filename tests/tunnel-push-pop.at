@@ -169,6 +169,46 @@ AT_CHECK([ovs-ofctl dump-ports int-br | grep 'port  3'], [0], [dnl
   port  3: rx pkts=1, bytes=98, drop=?, errs=?, frame=?, over=?, crc=?
 ])
 
+dnl ERSPAN v2 header truncated in its metadata is dropped.
+m4_define([ERSPAN_SHORT_PKT], m4_join([],
+dnl Ether(src="00:1b:21:3c:ab:64", dst="aa:55:aa:55:00:00")/
+[aa55aa550000001b213cab640800],
+dnl IP(src="1.1.2.92", dst="1.1.2.88", id=0x7946, flags="DF")/
+[4500002479464000402fbaaf0101025c01010258],
+dnl GRE(seqnum_present=1, seqence_number=1, proto=0x22eb)/
+[100022eb00000001],
+dnl Raw(bytes(ERSPAN_III(session_id=567, timestamp=0x10abcd01))[:8]), i.e.,
+dnl ERSPAN v2 cut after 4 of the 8 bytes of metadata.
+[2000023710abcd01]))
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 ERSPAN_SHORT_PKT])
+WAIT_FOR_COVERAGE([datapath_drop_tunnel_pop_error], [1])
+AT_CHECK([ovs-appctl revalidator/wait])
+AT_CHECK([ovs-ofctl dump-ports int-br | grep 'port  3'], [0], [dnl
+  port  3: rx pkts=1, bytes=98, drop=?, errs=?, frame=?, over=?, crc=?
+])
+
+dnl ERSPAN v2 header truncated before its metadata in an 802.3 frame with
+dnl LLC and SNAP headers is dropped.
+m4_define([ERSPAN_SNAP_SHORT_PKT], m4_join([],
+dnl Dot3(src="00:1b:21:3c:ab:64", dst="aa:55:aa:55:00:00")/
+[aa55aa550000001b213cab640028],
+dnl LLC(dsap=0xaa, ssap=0xaa, ctrl=3)/SNAP(OUI=0, code=0x0800)/
+[aaaa030000000800],
+dnl IP(src="1.1.2.92", dst="1.1.2.88", id=0x7946, flags="DF", proto=47)/
+[4500002079464000402fbab30101025c01010258],
+dnl GRE(seqnum_present=1, seqence_number=1, proto=0x22eb)/
+[100022eb00000001],
+dnl Raw(bytes(ERSPAN_III(session_id=567))[:4])
+[20000237]))
+
+AT_CHECK([ovs-appctl netdev-dummy/receive p0 ERSPAN_SNAP_SHORT_PKT])
+WAIT_FOR_COVERAGE([datapath_drop_tunnel_pop_error], [2])
+AT_CHECK([ovs-appctl revalidator/wait])
+AT_CHECK([ovs-ofctl dump-ports int-br | grep 'port  3'], [0], [dnl
+  port  3: rx pkts=1, bytes=98, drop=?, errs=?, frame=?, over=?, crc=?
+])
+
 dnl Check ERSPAN encap in pcap file
 dnl This ARP reply from p0 has two effects:
 dnl 1. The ARP cache will learn that 1.1.2.92 is at f8:bc:12:44:34:b6.
