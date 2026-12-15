@@ -272,6 +272,27 @@ void push_eth(struct dp_packet *packet, const struct eth_addr *dst,
               const struct eth_addr *src);
 void pop_eth(struct dp_packet *packet);
 
+/* Returns true if the 'size' bytes at 'nsh' start with a valid NSH header. */
+static inline bool
+nsh_hdr_is_valid(const struct nsh_hdr *nsh, size_t size)
+{
+    size_t length;
+
+    if (size < NSH_BASE_HDR_LEN || nsh_get_ver(nsh) != 0) {
+        return false;
+    }
+
+    length = nsh_hdr_len(nsh);
+    if (length < NSH_BASE_HDR_LEN || length > size) {
+        return false;
+    }
+
+    if (nsh->md_type == NSH_M_TYPE1) {
+        return length == NSH_M_TYPE1_LEN;
+    }
+    return true;
+}
+
 void push_nsh(struct dp_packet *packet, const struct nsh_hdr *nsh_hdr_src);
 bool pop_nsh(struct dp_packet *packet);
 
