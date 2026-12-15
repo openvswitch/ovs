@@ -291,6 +291,29 @@ struct dpif_offload_class {
                                         struct dp_packet *packet,
                                         ovs_be16 *src_port);
 
+    /* Allows the offload provider to override the default dp_hash calculation
+     * for a datapath hash action.  Called during packet processing to
+     * determine the hash value for datapath operations (e.g., load balancing,
+     * packet distribution).
+     *
+     * Return true and set '*hash' to a nonzero value computed using the
+     * requested algorithm and basis.  Zero is reserved to indicate that
+     * dp_hash has not been computed.
+     *
+     * For the same flow, algorithm, and basis, the result must be consistent
+     * across PMDs and must match the provider's hardware result if the action
+     * can also run in hardware.  For OVS_HASH_ALG_SYM_L4, reversing the flow
+     * endpoints must produce the same hash.  The low bits should be well
+     * distributed because select groups use them to choose a bucket slot.
+     *
+     * Return false to use the standard software calculation, including when
+     * the provider does not support the requested algorithm.  Leave this
+     * callback NULL if no override is needed. */
+    bool (*netdev_get_dp_hash)(const struct dpif_offload *,
+                               const struct netdev *ingress_netdev,
+                               struct dp_packet *,
+                               const struct ovs_action_hash *, uint32_t *hash);
+
     /* Add or modify the specified flow directly in the offload datapath.
      * The actual implementation may choose to handle the offload
      * asynchronously by returning EINPROGRESS and invoking the supplied

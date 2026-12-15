@@ -1182,7 +1182,7 @@ struct dpif_execute_helper_aux {
 
 /* This is called for actions that need the context of the datapath to be
  * meaningful. */
-static void
+static bool
 dpif_execute_helper_cb(void *aux_, struct dp_packet_batch *packets_,
                        const struct nlattr *action, bool should_steal)
 {
@@ -1266,6 +1266,10 @@ dpif_execute_helper_cb(void *aux_, struct dp_packet_batch *packets_,
     }
 
     case OVS_ACTION_ATTR_HASH:
+        /* For this action, no dp-specific handling is needed; fall back to
+         * the default software handling. */
+        return false;
+
     case OVS_ACTION_ATTR_PUSH_VLAN:
     case OVS_ACTION_ATTR_POP_VLAN:
     case OVS_ACTION_ATTR_PUSH_MPLS:
@@ -1288,6 +1292,7 @@ dpif_execute_helper_cb(void *aux_, struct dp_packet_batch *packets_,
         OVS_NOT_REACHED();
     }
     dp_packet_delete_batch(packets_, should_steal);
+    return true;
 }
 
 /* Executes 'execute' by performing most of the actions in userspace and
