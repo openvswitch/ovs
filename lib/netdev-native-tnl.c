@@ -247,12 +247,14 @@ udp_extract_tnl_md(struct dp_packet *packet, struct flow_tnl *tnl,
 
         if (OVS_LIKELY(!bad_csum && !dp_packet_ol_l4_csum_partial(packet))
             && OVS_UNLIKELY(!dp_packet_l4_checksum_good(packet))) {
+            const struct ip_header *ip = dp_packet_l3(packet);
             uint32_t csum;
+
             COVERAGE_INC(native_tnl_l4csum_checked);
-            if (netdev_tnl_is_header_ipv6(dp_packet_data(packet))) {
+            if (IP_VER(ip->ip_ihl_ver) == 6) {
                 csum = packet_csum_pseudoheader6(dp_packet_l3(packet));
             } else {
-                csum = packet_csum_pseudoheader(dp_packet_l3(packet));
+                csum = packet_csum_pseudoheader(ip);
             }
 
             csum = csum_continue(csum, udp, dp_packet_size(packet) -
@@ -514,20 +516,11 @@ parse_gre_header(struct dp_packet *packet,
 struct dp_packet *
 netdev_gre_pop_header(struct dp_packet *packet)
 {
-    const void *data_dp = dp_packet_data(packet);
     struct pkt_metadata *md = &packet->md;
     struct flow_tnl *tnl = &md->tunnel;
-    int hlen = sizeof(struct eth_header) + 4;
-
-    ovs_assert(data_dp);
-
-    hlen += netdev_tnl_is_header_ipv6(data_dp) ?
-            IPV6_HEADER_LEN : IP_HEADER_LEN;
+    int hlen;
 
     pkt_metadata_init_tnl(md);
-    if (hlen > dp_packet_size(packet)) {
-        goto err;
-    }
 
     hlen = parse_gre_header(packet, tnl);
     if (hlen < 0) {
@@ -628,17 +621,11 @@ netdev_erspan_pop_header(struct dp_packet *packet)
     const struct erspan_base_hdr *ersh;
     struct pkt_metadata *md = &packet->md;
     struct flow_tnl *tnl = &md->tunnel;
-    int hlen = sizeof(struct eth_header);
     unsigned int ulen;
     uint16_t greh_protocol;
-
-    hlen += netdev_tnl_is_header_ipv6(dp_packet_data(packet)) ?
-            IPV6_HEADER_LEN : IP_HEADER_LEN;
+    int hlen;
 
     pkt_metadata_init_tnl(md);
-    if (hlen > dp_packet_size(packet)) {
-        goto err;
-    }
 
     greh = ip_extract_tnl_md(packet, tnl, &ulen);
     if (!greh) {
