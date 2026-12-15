@@ -117,7 +117,8 @@ pmd thread numa_id 0 core_id 1:
   - busy iterations:        86009  ( 84.1 % of used cycles)
   Rx packets:             2399607  (2381 Kpps, 848 cycles/pkt)
   Datapath passes:        3599415  (1.50 passes/pkt)
-  - PHWOL hits:                 0  (  0.0 %)
+  - PHWOL without ACT hits:     0  (  0.0 %)
+  - PHWOL with ACT hits :       0  (  0.0 %)
   - Simple Match hits:          0  (  0.0 %)
   - EMC hits:              336472  (  9.3 %)
   - SMC hits:                   0  (  0.0 %)
@@ -132,11 +133,12 @@ pmd thread numa_id 0 core_id 1:
 Here "Rx packets" actually reflects the number of packets forwarded by the
 datapath.
 
-The sum of "PHWOL hits", "Simple Match hits", "EMC hits", "SMC hits",
-"Megaflow hits" and "Upcalls" is the number of packet lookups performed by the
-datapath and it is reported as "Datapath passes".  Beware that a recirculated
-packet experiences one additional lookup per recirculation, so there may be
-more lookups than forwarded packets in the datapath.
+The sum of "PHWOL without ACT hits", "PHWOL with ACT hits", "Simple Match
+hits", "EMC hits", "SMC hits", "Megaflow hits" and "Upcalls" is the number of
+packet lookups performed by the datapath and it is reported as "Datapath
+passes".  Beware that a recirculated packet experiences one additional
+lookup per recirculation, so there may be more lookups than forwarded packets
+in the datapath.
 
 The "MFEX Opt hits" displays the number of packets that are processed by the
 optimized miniflow extract implementations.
