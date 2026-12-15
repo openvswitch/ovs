@@ -650,6 +650,11 @@ netdev_erspan_pop_header(struct dp_packet *packet)
         goto err;
     }
 
+    hlen = ulen + ERSPAN_GREHDR_LEN + sizeof *ersh;
+    if (hlen > dp_packet_size(packet)) {
+        goto err;
+    }
+
     greh_protocol = ntohs(greh->protocol);
     if (greh_protocol != ETH_TYPE_ERSPAN1 &&
         greh_protocol != ETH_TYPE_ERSPAN2) {
@@ -661,21 +666,10 @@ netdev_erspan_pop_header(struct dp_packet *packet)
     }
 
     ersh = ERSPAN_HDR(greh);
-    tnl->tun_id = be16_to_be64(htons(get_sid(ersh)));
-    tnl->erspan_ver = ersh->ver;
-
     if (ersh->ver == 1) {
-        ovs_16aligned_be32 *index = ALIGNED_CAST(ovs_16aligned_be32 *,
-                                                 ersh + 1);
-        tnl->erspan_idx = ntohl(get_16aligned_be32(index));
-        tnl->flags |= FLOW_TNL_F_KEY;
-        hlen = ulen + ERSPAN_GREHDR_LEN + sizeof *ersh + ERSPAN_V1_MDSIZE;
+        hlen += ERSPAN_V1_MDSIZE;
     } else if (ersh->ver == 2) {
-        struct erspan_md2 *md2 = ALIGNED_CAST(struct erspan_md2 *, ersh + 1);
-        tnl->erspan_dir = md2->dir;
-        tnl->erspan_hwid = get_hwid(md2);
-        tnl->flags |= FLOW_TNL_F_KEY;
-        hlen = ulen + ERSPAN_GREHDR_LEN + sizeof *ersh + ERSPAN_V2_MDSIZE;
+        hlen += ERSPAN_V2_MDSIZE;
     } else {
         VLOG_WARN_RL(&err_rl, "ERSPAN version error %d", ersh->ver);
         goto err;
@@ -684,6 +678,20 @@ netdev_erspan_pop_header(struct dp_packet *packet)
     if (hlen > dp_packet_size(packet)) {
         goto err;
     }
+
+    tnl->tun_id = be16_to_be64(htons(get_sid(ersh)));
+    tnl->erspan_ver = ersh->ver;
+
+    if (ersh->ver == 1) {
+        ovs_16aligned_be32 *index = ALIGNED_CAST(ovs_16aligned_be32 *,
+                                                 ersh + 1);
+        tnl->erspan_idx = ntohl(get_16aligned_be32(index));
+    } else {
+        struct erspan_md2 *md2 = ALIGNED_CAST(struct erspan_md2 *, ersh + 1);
+        tnl->erspan_dir = md2->dir;
+        tnl->erspan_hwid = get_hwid(md2);
+    }
+    tnl->flags |= FLOW_TNL_F_KEY;
 
     tnl_ol_pop(packet, hlen);
 
