@@ -1,3 +1,9 @@
+openvswitch (3.6.5-1) unstable; urgency=low
+   [ Open vSwitch team ]
+   * New upstream version
+
+ -- Open vSwitch team <dev@openvswitch.org>  Wed, 16 Dec 2026 13:12:32 +0100
+
 openvswitch (3.6.4-1) unstable; urgency=low
    [ Open vSwitch team ]
    * New upstream version
