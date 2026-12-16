@@ -1,5 +1,6 @@
-v3.7.2 - xx xxx xxxx
+v3.7.2 - 16 Dec 2026
 --------------------
+   - Bug fixes
    - Userspace datapath:
      * IP fragments rejected during reassembly are now dropped instead of
        being sent to the flow pipeline with ct_state=invalid.  RFC 791
